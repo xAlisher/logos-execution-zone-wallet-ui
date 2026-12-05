@@ -22,7 +22,7 @@ RowLayout {
     LogosIconButton {
         id: backButton
         objectName: "lezExplorerBack"
-        iconSource: LogosIcons.arrowLeft
+        iconSource: Qt.resolvedUrl("../icons/arrow-left.svg")
         enabled: root.canGoBack
         Accessible.name: qsTr("Back")
         onClicked: root.backClicked()
@@ -31,7 +31,7 @@ RowLayout {
     LogosIconButton {
         id: forwardButton
         objectName: "lezExplorerForward"
-        iconSource: LogosIcons.arrowRight
+        iconSource: Qt.resolvedUrl("../icons/arrow-right.svg")
         enabled: root.canGoForward
         Accessible.name: qsTr("Forward")
         onClicked: root.forwardClicked()
