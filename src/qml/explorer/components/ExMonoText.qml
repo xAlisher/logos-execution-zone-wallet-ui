@@ -2,9 +2,9 @@ import QtQuick
 import Logos.Controls
 import Logos.Theme
 
-// Monospace, selectable text for hashes / ids / signatures.
+// Monospace text for hashes and ids, wrapped anywhere.
 LogosText {
-    font.family: "Menlo, Monaco, Courier New, monospace"
+    font.family: Theme.typography.mono
     font.pixelSize: Theme.typography.secondaryText
     color: Theme.palette.text
     textFormat: Text.PlainText

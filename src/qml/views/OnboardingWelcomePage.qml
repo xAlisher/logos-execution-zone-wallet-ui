@@ -159,17 +159,14 @@ Item {
         }
 
         // The chain needs no wallet: the Explorer is one step away from the way in.
-        LogosText {
+        LogosLink {
             objectName: "lezExploreButton"
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredHeight: 44
-            verticalAlignment: Text.AlignVCenter
+            Layout.topMargin: Theme.spacing.small
             text: qsTr("Explore the chain")
-            color: Theme.palette.primary
-            font.pixelSize: Theme.typography.secondaryText
-            font.underline: exploreHover.hovered
-            HoverHandler { id: exploreHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { enabled: !root.busy; onTapped: root.exploreRequested() }
+            underline: false
+            enabled: !root.busy
+            onActivated: root.exploreRequested()
         }
     }
 }

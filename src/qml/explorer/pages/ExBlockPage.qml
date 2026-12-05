@@ -1,7 +1,9 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import Logos.Controls
+import Logos.Layouts
 import Logos.Theme
 import "../components"
 
@@ -19,93 +21,114 @@ Item {
     signal blockOpened(var blockId)
     signal txOpened(string hash)
 
-    Flickable {
+    QtObject {
+        id: d
+        readonly property bool found: Object.keys(page.block).length > 0
+        // The previous block is a link, except before the first one.
+        readonly property bool hasPrevious: Number(page.blockId) > 1
+        readonly property var transactions: page.block.transactions !== undefined ? page.block.transactions : []
+    }
+
+    LogosScrollView {
+        id: scroll
         anchors.fill: parent
-        contentWidth: width
-        contentHeight: col.implicitHeight
-        clip: true
+        contentWidth: availableWidth
+        contentHeight: col.implicitHeight + Theme.spacing.large
 
         ColumnLayout {
             id: col
-            width: parent.width
+            width: scroll.availableWidth
             spacing: Theme.spacing.medium
 
-            ExSectionHeader { title: "Block #" + page.blockId }
+            ExSectionHeader { title: qsTr("Block #%1").arg(page.blockId) }
 
             LogosText {
                 visible: !page.loaded
-                text: "Loading…"
+                text: qsTr("Loading…")
                 color: Theme.palette.textMuted
                 font.pixelSize: Theme.typography.secondaryText
             }
 
             LogosText {
-                visible: page.loaded && Object.keys(page.block).length === 0
-                text: "Block not found."
+                visible: page.loaded && !d.found
+                text: qsTr("Block not found.")
                 color: Theme.palette.textMuted
                 font.pixelSize: Theme.typography.secondaryText
             }
 
-            ExCard {
+            LogosGroupBox {
+                objectName: "lezExplorerBlockDetails"
                 Layout.fillWidth: true
-                visible: page.loaded && Object.keys(page.block).length > 0
+                visible: page.loaded && d.found
 
-                ExInfoRow { label: "Block ID"; value: String(page.block.blockId !== undefined ? page.block.blockId : "") }
-                ExInfoRow { label: "Hash"; value: page.block.hash || ""; mono: true; copyable: true }
-
-                // Previous hash — a clickable link to the previous block when not genesis.
-                RowLayout {
-                    Layout.fillWidth: true
+                ColumnLayout {
+                    width: parent.width
                     spacing: Theme.spacing.medium
-                    ExFieldLabel { text: "Previous Hash" }
-                    ExMonoText {
+
+                    ExInfoRow { label: qsTr("Block ID"); value: String(page.block.blockId !== undefined ? page.block.blockId : "") }
+                    ExInfoRow { label: qsTr("Hash"); value: page.block.hash || ""; mono: true; copyable: true }
+
+                    // The previous hash links to the previous block.
+                    LogosFormField {
+                        id: previousField
                         Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignTop
-                        text: page.block.prevBlockHash || ""
-                        color: page.blockId > 1 ? Theme.palette.primary : Theme.palette.text
-                        font.underline: page.blockId > 1 && prevHover.hovered
-                        HoverHandler { id: prevHover; enabled: page.blockId > 1 }
-                        TapHandler {
-                            enabled: page.blockId > 1
-                            onTapped: page.blockOpened(Number(page.blockId) - 1)
+                        label: qsTr("Previous Hash")
+                        labelBeside: width >= Theme.breakpoints.tablet
+                        RowLayout {
+                            spacing: Theme.spacing.small
+                            ExMonoText {
+                                objectName: "lezExplorerPreviousBlock"
+                                Layout.fillWidth: true
+                                Layout.alignment: Qt.AlignTop
+                                text: page.block.prevBlockHash || ""
+                                color: d.hasPrevious ? Theme.palette.primary : Theme.palette.text
+                                font.underline: d.hasPrevious && prevHover.hovered
+                                HoverHandler { id: prevHover; enabled: d.hasPrevious; cursorShape: Qt.PointingHandCursor }
+                                TapHandler {
+                                    enabled: d.hasPrevious
+                                    onTapped: page.blockOpened(Number(page.blockId) - 1)
+                                }
+                            }
+                            LogosCopyButton {
+                                Layout.alignment: Qt.AlignTop
+                                visible: (page.block.prevBlockHash || "").length > 0
+                                value: page.block.prevBlockHash || ""
+                                Accessible.name: qsTr("Copy %1").arg(previousField.label)
+                            }
                         }
                     }
-                    ExCopyButton {
-                        visible: (page.block.prevBlockHash || "").length > 0
-                        value: page.block.prevBlockHash || ""
-                        Layout.alignment: Qt.AlignTop
+
+                    ExInfoRow { label: qsTr("Timestamp"); value: page.block.timestampText || "" }
+
+                    LogosFormField {
+                        Layout.fillWidth: true
+                        label: qsTr("Status")
+                        labelBeside: width >= Theme.breakpoints.tablet
+                        RowLayout {
+                            ExStatusBadge { status: page.block.status || "Pending" }
+                            Item { Layout.fillWidth: true }
+                        }
                     }
+
+                    ExInfoRow { label: qsTr("Transactions"); value: String(page.block.txCount !== undefined ? page.block.txCount : 0) }
                 }
-
-                ExInfoRow { label: "Timestamp"; value: page.block.timestampText || "" }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Theme.spacing.medium
-                    ExFieldLabel { text: "Status" }
-                    ExStatusBadge { status: page.block.status || "Pending"; Layout.alignment: Qt.AlignTop }
-                    Item { Layout.fillWidth: true }
-                }
-
-                ExInfoRow { label: "Transactions"; value: String(page.block.txCount !== undefined ? page.block.txCount : 0) }
             }
 
             ExSectionHeader {
-                visible: page.loaded && page.block.transactions !== undefined && page.block.transactions.length > 0
-                title: "Transactions (" + (page.block.transactions ? page.block.transactions.length : 0) + ")"
+                visible: page.loaded && d.transactions.length > 0
+                title: qsTr("Transactions (%1)").arg(d.transactions.length)
             }
 
             Repeater {
-                model: page.block.transactions !== undefined ? page.block.transactions : []
+                model: d.transactions
                 delegate: ExTxRow {
+                    id: txRow
+                    required property var modelData
                     Layout.fillWidth: true
-                    tx: modelData
-                    onClicked: page.txOpened(modelData.hash)
+                    tx: txRow.modelData
+                    onClicked: page.txOpened(txRow.modelData.hash)
                 }
             }
-
-            Item { Layout.preferredHeight: Theme.spacing.large }
         }
     }
-
 }

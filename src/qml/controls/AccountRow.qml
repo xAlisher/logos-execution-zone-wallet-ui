@@ -131,13 +131,14 @@ Rectangle {
                 Item { Layout.fillWidth: true }
                 // Public accounts only: private ones aren't on chain in the clear.
                 LogosIconButton {
+                    id: explorerButton
                     objectName: "lezViewAccountInExplorerButton"
                     visible: root.isPublic
-                    flat: true; size: 24; iconSize: 16
+                    flat: true; size: Theme.size.controlXSmall; iconSize: Theme.size.iconSmall
                     iconSource: Qt.resolvedUrl("../icons/explorer.svg")
                     iconColor: hovered ? Theme.palette.text : Theme.palette.textTertiary
                     onClicked: root.viewInExplorerRequested(root.address)
-                    LogosToolTip { text: qsTr("View in explorer"); visible: parent.hovered; delay: 400 }
+                    LogosToolTip { text: qsTr("View in explorer"); visible: explorerButton.hovered; delay: 400 }
                 }
             }
 

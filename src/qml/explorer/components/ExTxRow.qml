@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Layouts
-import Logos.Controls
 import Logos.Theme
 
 // Clickable summary row for a transaction map ({ hash, type, ... }). Used in
@@ -14,7 +13,7 @@ Rectangle {
     height: layout.implicitHeight + Theme.spacing.medium * 2
     radius: Theme.spacing.radiusMedium
     color: hover.hovered ? Theme.palette.backgroundTertiary : Theme.palette.backgroundSecondary
-    border.width: 1
+    border.width: Theme.size.borderWidth
     border.color: hover.hovered ? Theme.palette.borderInteractive : Theme.palette.borderSubtle
 
     HoverHandler { id: hover }

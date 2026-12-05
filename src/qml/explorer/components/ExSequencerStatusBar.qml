@@ -67,8 +67,6 @@ RowLayout {
                 : LogosNotice.Info
         title: root.nodeUnreachable ? qsTr("Can't reach the blockchain node") : ""
         message: root.statusLine()
-        // The app's greys, not the notice's blue-black.
-        Component.onCompleted: backgroundItem.color = Theme.palette.backgroundSecondary
     }
 
     LogosButton {

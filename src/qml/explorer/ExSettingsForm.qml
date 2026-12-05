@@ -1,111 +1,223 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import Logos.Controls
+import Logos.Layouts
 import Logos.Theme
-import "components"
 
 // The Explorer's own sequencer: the node and channel it reads, the raw config behind them,
 // Save & restart, and Delete cache. Data in, signals out: the top view saves and deletes,
 // and says how it went in `reply`. Shown in Settings.
 ColumnLayout {
-    id: page
-
-    spacing: Theme.spacing.medium
+    id: root
 
     // --- inputs ---
-    // The config in effect ("" before the first save) and the built-in default. Read once,
-    // as the form is created.
+    // The config in effect ("" before the first save) and the built-in default. The fields
+    // are filled from them once, as the form is created.
     property string configText: ""
     property string defaultConfig: ""
     // How the last save or cache delete went: { text, isError, savedJson }.
     property var reply: ({})
 
     // --- outputs ---
+    // A config to write and restart the sequencer with (JSON, the form's fields merged in).
     signal saveRequested(string json)
+    // Delete the sequencer's local index and re-sync; asked only after a second tap.
     signal resetCacheRequested()
 
-    property bool statusIsError: false
-    // Armed by the first "Delete Cache" tap; a second tap actually wipes.
-    property bool confirmingReset: false
-    // True once the user edits the raw JSON; their text then becomes the base
-    // document that Save merges the form fields into.
-    property bool jsonDirty: false
-    property bool advancedOpen: false
-    property bool seedingEditor: false
+    spacing: Theme.spacing.medium
 
     Component.onCompleted: {
-        var base = page.configText.length > 0 ? page.configText : page.defaultConfig;
-        page.populateFrom(base);
-        page.seedEditor(base);
+        const base = root.configText.length > 0 ? root.configText : root.defaultConfig
+        d.populateFrom(base)
+        d.seedEditor(base)
     }
 
     onReplyChanged: {
-        if (page.reply.text !== undefined)
-            page.setStatus(page.reply.text, page.reply.isError === true);
-        if (page.reply.savedJson)
-            page.seedEditor(page.reply.savedJson);
+        if (root.reply.text !== undefined)
+            d.setStatus(root.reply.text, root.reply.isError === true)
+        if (root.reply.savedJson)
+            d.seedEditor(root.reply.savedJson)
     }
 
+    QtObject {
+        id: d
 
-    ExFormField {
-        id: addrField
-        Layout.fillWidth: true
-        label: "Logos Blockchain node"
-        placeholder: "http://localhost:8080"
-        errorText: text.trim() === "" || /^https?:\/\/.+/.test(text.trim())
-                   ? "" : "Must start with http:// or https://"
-    }
+        property string status: ""
+        property bool statusIsError: false
+        // Armed by the first "Delete cache" tap; a second tap actually wipes.
+        property bool confirmingReset: false
+        // True once the raw JSON is edited; that text then becomes the base document that
+        // Save merges the form fields into.
+        property bool jsonDirty: false
+        property bool advancedOpen: false
+        property bool seedingEditor: false
 
-    ExFormField {
-        id: channelField
-        Layout.fillWidth: true
-        label: "Channel ID"
-        mono: true
-        placeholder: "64 hex characters"
-        errorText: text.trim() === "" || /^[0-9a-fA-F]{64}$/.test(text.trim())
-                   ? "" : "Must be exactly 64 hex characters"
-    }
-
-    // Advanced ▸ raw JSON — escape hatch for auth / cross_zone /
-    // bridge_lock_holdings. Collapsed by default.
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: Theme.spacing.small
-
-        LogosText {
-            text: (page.advancedOpen ? "▾ " : "▸ ") + "Advanced: raw config JSON"
-            color: Theme.palette.textSecondary
-            font.pixelSize: Theme.typography.secondaryText
+        function setStatus(message, isError) {
+            d.statusIsError = isError
+            d.status = message
         }
-        TapHandler { onTapped: page.advancedOpen = !page.advancedOpen }
+
+        // Set the editor's text without counting it as an edit.
+        function seedEditor(text) {
+            d.seedingEditor = true
+            editor.text = text
+            d.seedingEditor = false
+            d.jsonDirty = false
+        }
+
+        // Fill the fields from a config JSON string (missing keys => empty).
+        function populateFrom(json) {
+            let obj = {}
+            try { obj = JSON.parse(json) } catch (e) { obj = {} }
+            // The sequencer's config: bedrock_config.node_url and bedrock_config.channel_id.
+            // The old indexer's addr / top-level channel_id still read.
+            const bc = obj.bedrock_config || {}
+            addrInput.text = bc.node_url || bc.addr || ""
+            channelInput.text = bc.channel_id || obj.channel_id || ""
+        }
+
+        // "" when the fields are valid, else the first problem.
+        function validateFields() {
+            if (!/^https?:\/\/.+/.test(addrInput.text.trim()))
+                return qsTr("The node address must start with http:// or https://.")
+            if (!/^[0-9a-fA-F]{64}$/.test(channelInput.text.trim()))
+                return qsTr("The channel ID must be exactly 64 hex characters.")
+            return ""
+        }
+
+        function resetToDefault() {
+            d.confirmingReset = false
+            d.populateFrom(root.defaultConfig)
+            d.seedEditor(root.defaultConfig)
+            d.setStatus("", false)
+        }
+
+        // Delete the sequencer's local index and re-sync: the first tap arms, a second one
+        // confirms (it wipes the index).
+        function resetCache() {
+            // Nothing to reset to until a config has been saved: don't arm, point at Save.
+            if (root.configText.length === 0) {
+                d.confirmingReset = false
+                d.setStatus(qsTr("Save a sequencer config first, then you can delete the cache."), true)
+                return
+            }
+            if (!d.confirmingReset) {
+                d.confirmingReset = true
+                d.setStatus(qsTr("Click “Confirm delete” to wipe the local index and re-sync from scratch."), true)
+                return
+            }
+            d.confirmingReset = false
+            root.resetCacheRequested()
+        }
+
+        // Merge the form's keys into the base JSON (the edited raw JSON if any, else the saved
+        // config) and ask to save and restart. Other keys (auth, cross_zone,
+        // bridge_lock_holdings, ...) are kept.
+        function save() {
+            // A save cancels a pending cache-delete confirmation.
+            d.confirmingReset = false
+
+            const problem = d.validateFields()
+            if (problem !== "") {
+                d.setStatus(problem, true)
+                return
+            }
+
+            const base = d.jsonDirty ? editor.text
+                       : (root.configText.length > 0 ? root.configText : root.defaultConfig)
+            let obj
+            try {
+                obj = JSON.parse(base)
+            } catch (e) {
+                d.setStatus(qsTr("Invalid JSON in the advanced editor: %1").arg(e), true)
+                return
+            }
+            if (typeof obj !== "object" || obj === null || Array.isArray(obj)) {
+                d.setStatus(qsTr("Config must be a JSON object."), true)
+                return
+            }
+
+            if (typeof obj.bedrock_config !== "object" || obj.bedrock_config === null
+                    || Array.isArray(obj.bedrock_config))
+                obj.bedrock_config = {}
+            obj.bedrock_config.node_url = addrInput.text.trim()
+            obj.bedrock_config.channel_id = channelInput.text.trim().toLowerCase()
+            delete obj.bedrock_config.addr
+            delete obj.channel_id
+            // Old indexer options: the v0.4 sequencer rejects unknown fields, so a config
+            // carrying them doesn't load at all.
+            delete obj.allow_chain_reset
+            delete obj.consensus_info_polling_interval
+
+            const out = JSON.stringify(obj, null, 4)
+
+            // Edits that cancel out (or a Save with nothing touched) shouldn't bounce the
+            // sequencer: compared as JSON, so formatting alone doesn't force a restart.
+            if (root.configText.length > 0) {
+                try {
+                    if (JSON.stringify(JSON.parse(root.configText)) === JSON.stringify(obj)) {
+                        d.seedEditor(out)
+                        d.setStatus("", false)
+                        return
+                    }
+                } catch (e) {
+                    // An unparseable stored config counts as changed.
+                }
+            }
+
+            root.saveRequested(out)
+        }
     }
 
-    Rectangle {
-        visible: page.advancedOpen
+    LogosFormField {
         Layout.fillWidth: true
-        Layout.preferredHeight: 240
-        radius: Theme.spacing.radiusLarge
-        color: Theme.palette.backgroundInset
-        border.width: 1
-        border.color: editor.activeFocus ? Theme.palette.borderInteractive
-                                         : Theme.palette.borderSubtle
-        clip: true
+        label: qsTr("Logos Blockchain node")
+        error: addrInput.text.trim() === "" || /^https?:\/\/.+/.test(addrInput.text.trim())
+               ? "" : qsTr("Must start with http:// or https://")
+        LogosTextField {
+            id: addrInput
+            objectName: "lezExplorerNodeUrl"
+            placeholderText: "http://localhost:8080"
+        }
+    }
 
-        TextArea {
+    LogosFormField {
+        Layout.fillWidth: true
+        label: qsTr("Channel ID")
+        error: channelInput.text.trim() === "" || /^[0-9a-fA-F]{64}$/.test(channelInput.text.trim())
+               ? "" : qsTr("Must be exactly 64 hex characters")
+        LogosTextField {
+            id: channelInput
+            objectName: "lezExplorerChannelId"
+            placeholderText: qsTr("64 hex characters")
+        }
+    }
+
+    // Advanced: the raw JSON, for auth / cross_zone / bridge_lock_holdings. Folded by default.
+    LogosText {
+        objectName: "lezExplorerAdvanced"
+        text: (d.advancedOpen ? "▾ " : "▸ ") + qsTr("Advanced: raw config JSON")
+        color: Theme.palette.textSecondary
+        font.pixelSize: Theme.typography.secondaryText
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: d.advancedOpen = !d.advancedOpen }
+    }
+
+    LogosScrollView {
+        visible: d.advancedOpen
+        Layout.fillWidth: true
+        Layout.preferredHeight: 6 * Theme.size.controlLarge
+
+        LogosTextArea {
             id: editor
-            anchors.fill: parent
-            anchors.margins: Theme.spacing.medium
-            font.family: "Menlo, Monaco, Courier New, monospace"
+            objectName: "lezExplorerConfigJson"
+            font.family: Theme.typography.mono
             font.pixelSize: Theme.typography.secondaryText
-            color: Theme.palette.text
-            wrapMode: TextArea.Wrap
-            background: Item {}
-            onTextChanged: if (!page.seedingEditor) page.jsonDirty = true
+            onTextChanged: if (!d.seedingEditor) d.jsonDirty = true
         }
     }
 
-    // Actions right under the fields: save first, the destructive one last and apart.
+    // Save first, the destructive one last and apart.
     RowLayout {
         Layout.fillWidth: true
         Layout.topMargin: Theme.spacing.small
@@ -114,148 +226,29 @@ ColumnLayout {
         LogosButton {
             objectName: "lezExplorerSave"
             variant: LogosButton.Variant.Primary
-            text: "Save & restart"
-            onClicked: page.save()
+            text: qsTr("Save & restart")
+            onClicked: d.save()
         }
         LogosButton {
             objectName: "lezExplorerReset"
-            text: "Reset to default"
-            onClicked: page.resetToDefault()
+            text: qsTr("Reset to default")
+            onClicked: d.resetToDefault()
         }
         Item { Layout.fillWidth: true }
-        // Delete the sequencer's cache and re-sync (two-tap confirm).
         LogosButton {
             objectName: "lezExplorerDeleteCache"
-            text: page.confirmingReset ? "Confirm delete" : "Delete cache"
-            labelItem.color: Theme.palette.error
-            onClicked: page.resetCache()
+            text: d.confirmingReset ? qsTr("Confirm delete") : qsTr("Delete cache")
+            onClicked: d.resetCache()
         }
     }
 
     LogosText {
-        id: statusLabel
+        objectName: "lezExplorerSettingsStatus"
         Layout.fillWidth: true
         visible: text.length > 0
+        text: d.status
         wrapMode: Text.WordWrap
-        color: page.statusIsError ? Theme.palette.error : Theme.palette.success
+        color: d.statusIsError ? Theme.palette.error : Theme.palette.success
         font.pixelSize: Theme.typography.secondaryText
-    }
-
-    function setStatus(message, isError) {
-        page.statusIsError = isError;
-        statusLabel.text = message;
-    }
-
-    // Set editor text without tripping the user-edit dirty flag.
-    function seedEditor(text) {
-        page.seedingEditor = true;
-        editor.text = text;
-        page.seedingEditor = false;
-        page.jsonDirty = false;
-    }
-
-    // Fill the form fields from a config JSON string (missing keys => empty).
-    function populateFrom(json) {
-        var obj = {};
-        try { obj = JSON.parse(json); } catch (e) { obj = {}; }
-        // The sequencer's config (since lez-explorer-ui#35): bedrock_config.node_url and
-        // bedrock_config.channel_id. The old indexer's addr / top-level channel_id still read.
-        var bc = obj.bedrock_config || {};
-        addrField.text = bc.node_url || bc.addr || "";
-        channelField.text = bc.channel_id || obj.channel_id || "";
-    }
-
-    // "" when all form fields are valid, else the first problem.
-    function validateFields() {
-        if (!/^https?:\/\/.+/.test(addrField.text.trim()))
-            return "Bedrock address must start with http:// or https://.";
-        if (!/^[0-9a-fA-F]{64}$/.test(channelField.text.trim()))
-            return "Channel ID must be exactly 64 hex characters.";
-        return "";
-    }
-
-    function resetToDefault() {
-        page.confirmingReset = false;
-        page.populateFrom(page.defaultConfig);
-        page.seedEditor(page.defaultConfig);
-        page.setStatus("", false);
-    }
-
-    // Delete the sequencer's RocksDB cache and re-sync. First tap arms; a second
-    // tap confirms (it's destructive — wipes the local index).
-    function resetCache() {
-        // Nothing to reset to until a config has been saved; don't arm the
-        // destructive confirm — point the user at Save first.
-        if (page.configText.length === 0) {
-            page.confirmingReset = false;
-            page.setStatus("Save a sequencer config first, then you can delete the cache.", true);
-            return;
-        }
-        if (!page.confirmingReset) {
-            page.confirmingReset = true;
-            page.setStatus("Click “Confirm delete” to wipe the local index and re-sync from scratch.", true);
-            return;
-        }
-        page.confirmingReset = false;
-        page.resetCacheRequested();
-    }
-
-    // Merge the form-managed keys into the base JSON (the user-edited raw
-    // JSON if dirty, else the saved config) and save+restart. Unknown keys
-    // (auth, cross_zone, bridge_lock_holdings, ...) are preserved.
-    function save() {
-        // A save cancels a pending cache-delete confirmation.
-        page.confirmingReset = false;
-
-        var problem = page.validateFields();
-        if (problem !== "") {
-            page.setStatus(problem, true);
-            return;
-        }
-
-        var base = page.jsonDirty ? editor.text
-                 : (page.configText.length > 0 ? page.configText : page.defaultConfig);
-        var obj;
-        try {
-            obj = JSON.parse(base);
-        } catch (e) {
-            page.setStatus("Invalid JSON in the advanced editor: " + e, true);
-            return;
-        }
-        if (typeof obj !== "object" || obj === null || Array.isArray(obj)) {
-            page.setStatus("Config must be a JSON object.", true);
-            return;
-        }
-
-        if (typeof obj.bedrock_config !== "object" || obj.bedrock_config === null || Array.isArray(obj.bedrock_config))
-            obj.bedrock_config = {};
-        obj.bedrock_config.node_url = addrField.text.trim();
-        obj.bedrock_config.channel_id = channelField.text.trim().toLowerCase();
-        delete obj.bedrock_config.addr;
-        delete obj.channel_id;
-        // Old indexer options: the v0.4 sequencer rejects unknown fields, so a config
-        // carrying them doesn't load at all.
-        delete obj.allow_chain_reset;
-        delete obj.consensus_info_polling_interval;
-
-        var out = JSON.stringify(obj, null, 4);
-
-        // Edits that cancel out (or a Save with nothing touched) shouldn't
-        // bounce the sequencer — compare semantically so formatting differences
-        // with the stored JSON don't force a restart.
-        var current = page.configText;
-        if (current && current.length > 0) {
-            try {
-                if (JSON.stringify(JSON.parse(current)) === JSON.stringify(obj)) {
-                    page.seedEditor(out);
-                    page.setStatus("", false);
-                    return;
-                }
-            } catch (e) {
-                // Unparseable stored config — treat as changed and save normally.
-            }
-        }
-
-        page.saveRequested(out);
     }
 }

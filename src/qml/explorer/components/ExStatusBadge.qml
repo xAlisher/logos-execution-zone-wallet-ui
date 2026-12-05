@@ -1,11 +1,12 @@
 import QtQuick
+import Logos.Controls
 import Logos.Theme
 
-// Bedrock status pill: Finalized (success), Safe (warning), Pending (muted).
-ExBadge {
+// A block's Bedrock status: Finalized (success), Safe (warning), Pending (muted).
+LogosBadge {
     property string status: "Pending"
     text: status
-    accent: status === "Finalized" ? Theme.palette.success
-          : status === "Safe"      ? Theme.palette.warning
-                                    : Theme.palette.textMuted
+    color: status === "Finalized" ? Theme.palette.success
+         : status === "Safe" ? Theme.palette.warning
+         : Theme.palette.textMuted
 }

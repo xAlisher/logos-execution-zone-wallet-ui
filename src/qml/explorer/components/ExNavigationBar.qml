@@ -1,60 +1,56 @@
 import QtQuick
 import QtQuick.Layouts
 import Logos.Controls
+import Logos.Icons
 import Logos.Theme
 
-// Top navigation: back / forward / refresh / home, in a browser's order.
+// The Explorer's navigation: back / forward / refresh / home, in a browser's order. No title:
+// the LEZ app's frame names the app and its tab says Explorer. Search sits to the right.
 RowLayout {
     id: root
 
     property bool canGoBack: false
     property bool canGoForward: false
+
     signal backClicked()
     signal forwardClicked()
     signal refreshClicked()
     signal homeClicked()
-    signal settingsClicked()
 
     spacing: Theme.spacing.small
-    // As tall as the app's buttons (and the Search button beside them).
-    readonly property int buttonSize: 44
 
-    ExIconButton {
-        size: root.buttonSize
-        source: Qt.resolvedUrl("../icons/arrow-left.svg")
+    LogosIconButton {
+        id: backButton
+        objectName: "lezExplorerBack"
+        iconSource: LogosIcons.arrowLeft
         enabled: root.canGoBack
-        text: "Back"
+        Accessible.name: qsTr("Back")
         onClicked: root.backClicked()
+        LogosToolTip { text: qsTr("Back"); visible: backButton.hovered; delay: 400 }
     }
-    ExIconButton {
-        size: root.buttonSize
-        source: Qt.resolvedUrl("../icons/arrow-right.svg")
+    LogosIconButton {
+        id: forwardButton
+        objectName: "lezExplorerForward"
+        iconSource: LogosIcons.arrowRight
         enabled: root.canGoForward
-        text: "Forward"
+        Accessible.name: qsTr("Forward")
         onClicked: root.forwardClicked()
+        LogosToolTip { text: qsTr("Forward"); visible: forwardButton.hovered; delay: 400 }
     }
-    ExIconButton {
+    LogosIconButton {
+        id: refreshButton
         objectName: "lezExplorerRefresh"
-        size: root.buttonSize
-        source: Qt.resolvedUrl("../icons/refresh.svg")
-        text: "Refresh"
+        iconSource: LogosIcons.refresh
+        Accessible.name: qsTr("Refresh")
         onClicked: root.refreshClicked()
+        LogosToolTip { text: qsTr("Refresh"); visible: refreshButton.hovered; delay: 400 }
     }
-    ExIconButton {
-        size: root.buttonSize
-        source: Qt.resolvedUrl("../icons/home.svg")
-        text: "Home"
+    LogosIconButton {
+        id: homeButton
+        objectName: "lezExplorerHome"
+        iconSource: Qt.resolvedUrl("../icons/home.svg")
+        Accessible.name: qsTr("Home")
         onClicked: root.homeClicked()
-    }
-
-    // No title here: the LEZ app's frame names the app, its tab says Explorer. Search sits
-    // to the right of these buttons (ExplorerView).
-
-    // The explorer's settings live in the app's Settings tab now.
-    ExIconButton {
-        visible: false
-        source: Qt.resolvedUrl("../icons/settings.svg")
-        text: "Settings"
-        onClicked: root.settingsClicked()
+        LogosToolTip { text: qsTr("Home"); visible: homeButton.hovered; delay: 400 }
     }
 }

@@ -1,5 +1,6 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import Logos.Controls
 import Logos.Theme
@@ -18,76 +19,82 @@ Item {
     signal txOpened(string hash)
     signal accountOpened(string accountId)
 
-    readonly property var blocks: results && results.blocks ? results.blocks : []
-    readonly property var transactions: results && results.transactions ? results.transactions : []
-    readonly property var accounts: results && results.accounts ? results.accounts : []
-    readonly property int total: blocks.length + transactions.length + accounts.length
+    QtObject {
+        id: d
+        readonly property var blocks: page.results && page.results.blocks ? page.results.blocks : []
+        readonly property var transactions: page.results && page.results.transactions ? page.results.transactions : []
+        readonly property var accounts: page.results && page.results.accounts ? page.results.accounts : []
+        readonly property int total: d.blocks.length + d.transactions.length + d.accounts.length
+    }
 
-    Flickable {
+    LogosScrollView {
+        id: scroll
         anchors.fill: parent
-        contentWidth: width
-        contentHeight: col.implicitHeight
-        clip: true
+        contentWidth: availableWidth
+        contentHeight: col.implicitHeight + Theme.spacing.large
 
         ColumnLayout {
             id: col
-            width: parent.width
+            width: scroll.availableWidth
             spacing: Theme.spacing.medium
 
-            ExSectionHeader { title: "Search Results" }
+            ExSectionHeader { title: qsTr("Search Results") }
 
             LogosText {
-                visible: page.total === 0
-                text: page.query.length > 0
-                      ? "No results for \"" + page.query + "\"."
-                      : "No results."
+                objectName: "lezExplorerNoResults"
+                visible: d.total === 0
+                text: page.query.length > 0 ? qsTr("No results for \"%1\".").arg(page.query) : qsTr("No results.")
                 color: Theme.palette.textMuted
                 font.pixelSize: Theme.typography.secondaryText
             }
 
             ExSectionHeader {
-                visible: page.blocks.length > 0
-                title: "Blocks (" + page.blocks.length + ")"
+                visible: d.blocks.length > 0
+                title: qsTr("Blocks (%1)").arg(d.blocks.length)
                 font.pixelSize: Theme.typography.subtitleText
             }
             Repeater {
-                model: page.blocks
+                model: d.blocks
                 delegate: ExBlockRow {
+                    id: blockRow
+                    required property var modelData
                     Layout.fillWidth: true
-                    block: modelData
-                    onClicked: page.blockOpened(modelData.blockId)
+                    block: blockRow.modelData
+                    onClicked: page.blockOpened(blockRow.modelData.blockId)
                 }
             }
 
             ExSectionHeader {
-                visible: page.transactions.length > 0
-                title: "Transactions (" + page.transactions.length + ")"
+                visible: d.transactions.length > 0
+                title: qsTr("Transactions (%1)").arg(d.transactions.length)
                 font.pixelSize: Theme.typography.subtitleText
             }
             Repeater {
-                model: page.transactions
+                model: d.transactions
                 delegate: ExTxRow {
+                    id: txRow
+                    required property var modelData
                     Layout.fillWidth: true
-                    tx: modelData
-                    onClicked: page.txOpened(modelData.hash)
+                    tx: txRow.modelData
+                    onClicked: page.txOpened(txRow.modelData.hash)
                 }
             }
 
             ExSectionHeader {
-                visible: page.accounts.length > 0
-                title: "Accounts (" + page.accounts.length + ")"
+                visible: d.accounts.length > 0
+                title: qsTr("Accounts (%1)").arg(d.accounts.length)
                 font.pixelSize: Theme.typography.subtitleText
             }
             Repeater {
-                model: page.accounts
+                model: d.accounts
                 delegate: ExAccountRow {
+                    id: accountRow
+                    required property var modelData
                     Layout.fillWidth: true
-                    account: modelData
-                    onClicked: page.accountOpened(modelData.accountId)
+                    account: accountRow.modelData
+                    onClicked: page.accountOpened(accountRow.modelData.accountId)
                 }
             }
-
-            Item { Layout.preferredHeight: Theme.spacing.large }
         }
     }
 }

@@ -1,9 +1,10 @@
 import QtQuick
+import Logos.Controls
 import Logos.Theme
 
-// Transaction-type pill, with a friendly label per kind.
-ExBadge {
+// A transaction's type, in words: Public or Privacy-Preserving.
+LogosBadge {
     property string type: "Public"
-    text: type === "PrivacyPreserving" ? "Privacy-Preserving" : type
-    accent: type === "PrivacyPreserving" ? Theme.palette.primary : Theme.palette.textSecondary
+    text: type === "PrivacyPreserving" ? qsTr("Privacy-Preserving") : type
+    color: type === "PrivacyPreserving" ? Theme.palette.primary : Theme.palette.textSecondary
 }

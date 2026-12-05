@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import Logos.Controls
 import Logos.Theme
@@ -80,8 +79,11 @@ Rectangle {
         property var history: []
         property int histIndex: -1
         readonly property var current: d.histIndex >= 0 ? d.history[d.histIndex] : ({})
+        // The page on screen: `current` as it was when last rendered, so a page on its way
+        // out never sees the next page's parameters.
+        property var shown: ({})
         // The shown page's data, once the top view has answered for this page.
-        readonly property var answer: root.pageData && root.pageData.key === d.current.key
+        readonly property var answer: root.pageData && root.pageData.key === d.shown.key
                                     ? root.pageData : ({})
 
         readonly property string syncError: root.syncStatus && root.syncStatus.error ? root.syncStatus.error : ""
@@ -160,6 +162,7 @@ Rectangle {
                 return
             const type = d.current.type
             pageLoader.active = false
+            d.shown = d.current
             pageLoader.sourceComponent = type === "block" ? blockPage
                                        : type === "tx" ? txPage
                                        : type === "account" ? accountPage
@@ -167,7 +170,7 @@ Rectangle {
                                        : homePage
             pageLoader.active = true
             if (type === "block" || type === "tx" || type === "account")
-                root.pageDataWanted(d.current, false)
+                root.pageDataWanted(d.shown, false)
         }
     }
 
@@ -185,7 +188,7 @@ Rectangle {
     Component {
         id: blockPage
         ExBlockPage {
-            blockId: d.current.param
+            blockId: d.shown.param
             loaded: d.answer.loaded === true
             block: d.answer.value || ({})
             onBlockOpened: (blockId) => root.navigateBlock(blockId)
@@ -195,17 +198,17 @@ Rectangle {
     Component {
         id: txPage
         ExTransactionPage {
-            txHash: d.current.param
+            txHash: d.shown.param
             loaded: d.answer.loaded === true
             tx: d.answer.value || ({})
             onAccountOpened: (accountId) => root.navigateAccount(accountId)
-            onRetryRequested: root.pageDataWanted(d.current, true)
+            onRetryRequested: root.pageDataWanted(d.shown, true)
         }
     }
     Component {
         id: accountPage
         ExAccountPage {
-            accountId: d.current.param
+            accountId: d.shown.param
             loaded: d.answer.loaded === true
             account: d.answer.value || ({})
             txsLoaded: d.answer.txsLoaded === true
@@ -216,8 +219,8 @@ Rectangle {
     Component {
         id: searchPage
         ExSearchResultsPage {
-            results: d.current.param || ({})
-            query: d.current.query || ""
+            results: d.shown.param || ({})
+            query: d.shown.query || ""
             onBlockOpened: (blockId) => root.navigateBlock(blockId)
             onTxOpened: (hash) => root.navigateTx(hash)
             onAccountOpened: (accountId) => root.navigateAccount(accountId)
@@ -233,11 +236,12 @@ Rectangle {
         // row when the window is too narrow for both.
         GridLayout {
             Layout.fillWidth: true
-            columns: width < 600 ? 1 : 2
+            columns: width < Theme.breakpoints.tablet ? 1 : 2
             columnSpacing: Theme.spacing.medium
             rowSpacing: Theme.spacing.small
 
             ExNavigationBar {
+                objectName: "lezExplorerNav"
                 canGoBack: d.histIndex > 0
                 canGoForward: d.histIndex < d.history.length - 1
                 onBackClicked: d.goBack()
@@ -246,11 +250,33 @@ Rectangle {
                 onHomeClicked: root.goHome()
             }
 
-            ExSearchBar {
+            // The query and Search, stacked when there isn't room for both side by side.
+            // Enter searches, as the button does.
+            GridLayout {
+                id: searchRow
                 Layout.fillWidth: true
+                columns: width < Theme.breakpoints.tablet / 2 ? 1 : 2
+                columnSpacing: Theme.spacing.small
+                rowSpacing: Theme.spacing.small
                 // Only searchable once the sequencer is actually answering.
                 enabled: root.connectionStatus === "Connected"
-                onSearchRequested: (query) => d.search(query)
+
+                LogosSearchBar {
+                    id: searchBar
+                    objectName: "lezExplorerSearchField"
+                    Layout.fillWidth: true
+                    placeholderText: searchRow.enabled
+                        ? qsTr("Block number, block hash, tx hash or account")
+                        : qsTr("Connect a sequencer to search…")
+                    onSubmitted: (text) => d.search(text)
+                }
+                LogosButton {
+                    objectName: "lezExplorerSearchButton"
+                    Layout.fillWidth: searchRow.columns === 1
+                    text: qsTr("Search")
+                    enabled: searchBar.text.trim().length > 0
+                    onClicked: d.search(searchBar.text)
+                }
             }
         }
 
