@@ -5,24 +5,25 @@ import Logos.Controls
 import Logos.Theme
 import "../components"
 
+// The Explorer's home: the recent blocks, newest first, and Load more.
 Item {
     id: page
 
-    // Injected by Main: the controller (navigation + backend access).
-    property var explorer
-    readonly property var backend: explorer ? explorer.backend : null
+    // --- inputs ---
+    property var recentBlocks: []
+    // The ingestion phase and error (explorerSyncStatus): the status strip itself is the
+    // Explorer's; this is only what the empty list needs to word itself.
+    property string syncState: ""
+    property string syncError: ""
+    property bool nodeUnreachable: false
 
-    // Ingestion status (from backend.syncStatus). The status strip itself lives
-    // in Main — this is only what the empty state needs to word itself.
-    readonly property var sync: backend ? backend.syncStatus : null
-    readonly property string syncState: (sync && sync.state) ? sync.state : "Starting"
-    readonly property string syncError: (sync && sync.error) ? sync.error : ""
+    // --- outputs ---
+    signal blockOpened(var blockId)
+    signal loadMoreRequested()
 
-    // A Stopped state with an error means auto-start failed (Task 1 injects
-    // the reason); plain Stopped means the sequencer simply isn't running.
+    // A Stopped state with an error means auto-start failed; plain Stopped means the
+    // sequencer simply isn't running.
     readonly property bool startFailed: syncState === "Stopped" && syncError !== ""
-
-    readonly property bool nodeUnreachable: page.explorer ? !!page.explorer.nodeUnreachable : false
 
     // Message for the empty block list, tailored to the current phase. Settings
     // lives only in the top-right gear, so we point there rather than add a button.
@@ -40,7 +41,7 @@ Item {
         if (page.startFailed)
             return "Sequencer failed to start: " + page.syncError
                  + "\nOpen Settings to fix the configuration.";
-        if (page.syncState === "Syncing" || page.syncState === "Starting")
+        if (page.syncState === "Syncing" || page.syncState === "Starting" || page.syncState === "")
             return "Reading the LEZ chain from your node.\nBlocks appear when it catches up; the first time takes a few minutes.";
         if (page.syncState === "CaughtUp")
             return "No blocks indexed yet.";
@@ -59,12 +60,12 @@ Item {
             Layout.fillHeight: true
             clip: true
             spacing: Theme.spacing.small
-            model: page.backend ? page.backend.recentBlocks : []
+            model: page.recentBlocks
 
             delegate: ExBlockRow {
                 width: ListView.view.width
                 block: modelData
-                onClicked: page.explorer.navigateBlock(modelData.blockId)
+                onClicked: page.blockOpened(modelData.blockId)
             }
 
             footer: Item {
@@ -79,7 +80,7 @@ Item {
                     anchors.topMargin: Theme.spacing.medium
                     visible: blockList.count > 0
                     text: qsTr("Load more")
-                    onClicked: if (page.backend) page.backend.loadMoreBlocks()
+                    onClicked: page.loadMoreRequested()
                 }
             }
 

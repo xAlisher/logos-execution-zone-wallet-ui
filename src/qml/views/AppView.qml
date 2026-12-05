@@ -48,8 +48,11 @@ Item {
     // How the last L1 → LEZ bridge request went, in words ("" for none yet).
     property string bridgeInNote: ""
     property bool bridgeInNoteIsError: false
-    // The Explorer's backend calls, for its block in Settings (ExplorerBackendAdapter).
-    property var explorerBackend: null
+    // The Explorer's block in Settings: see SettingsView.
+    property string explorerIndexerUrl: ""
+    property string explorerConfigText: ""
+    property string explorerDefaultConfig: ""
+    property var explorerSettingsReply: ({})
 
     // --- outputs ---
     signal createPublicAccountRequested()
@@ -70,6 +73,8 @@ Item {
     // Open a sent transaction, or a public account, in the Explorer tab.
     signal viewTxInExplorerRequested(string txHash)
     signal viewAccountInExplorerRequested(string accountIdBase58)
+    signal explorerSaveRequested(string json)
+    signal explorerResetCacheRequested()
     // A tab the page wants shown, e.g. Send from an account's page.
     signal tabRequested(string key)
 
@@ -233,7 +238,12 @@ Item {
                     networkName: root.networkName
                     sequencerAddr: root.sequencerAddr
                     storagePath: root.storagePath
-                    explorerBackend: root.explorerBackend
+                    explorerIndexerUrl: root.explorerIndexerUrl
+                    explorerConfigText: root.explorerConfigText
+                    explorerDefaultConfig: root.explorerDefaultConfig
+                    explorerSettingsReply: root.explorerSettingsReply
+                    onExplorerSaveRequested: (json) => root.explorerSaveRequested(json)
+                    onExplorerResetCacheRequested: root.explorerResetCacheRequested()
                 }
             }
         }

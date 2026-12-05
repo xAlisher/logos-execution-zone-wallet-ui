@@ -5,15 +5,21 @@ import Logos.Controls
 import Logos.Theme
 import "../components"
 
+// One transaction, by type: public (program, message, fee caps) or privacy-preserving
+// (private actions, proof, fee paid in the proof); then the accounts it touches.
 Item {
     id: page
 
-    property var explorer
-    readonly property var backend: explorer ? explorer.backend : null
+    // --- inputs ---
     property string txHash: ""
-
+    // The transaction as the Explorer answered ({} when it has none), once `loaded`.
     property var tx: ({})
     property bool loaded: false
+
+    // --- outputs ---
+    signal accountOpened(string accountId)
+    // Ask for the transaction again: it is in no block yet.
+    signal retryRequested()
     readonly property string txType: tx.type || ""
     readonly property bool found: Object.keys(page.tx).length > 0
 
@@ -28,10 +34,8 @@ Item {
         interval: 5000
         repeat: true
         running: page.waitingForBlock
-        onTriggered: { page.tries++; page.fetch() }
+        onTriggered: { page.tries++; page.retryRequested() }
     }
-
-    Component.onCompleted: page.fetch()
 
     Flickable {
         anchors.fill: parent
@@ -189,7 +193,7 @@ Item {
                 delegate: ExAccountRow {
                     Layout.fillWidth: true
                     account: modelData
-                    onClicked: page.explorer.navigateAccount(modelData.accountId)
+                    onClicked: page.accountOpened(modelData.accountId)
                 }
             }
 
@@ -197,17 +201,4 @@ Item {
         }
     }
 
-    function fetch() {
-        if (!page.backend)
-            return;
-        logos.watch(page.backend.getTransaction(page.txHash),
-            function (result) {
-                page.tx = result || ({});
-                page.loaded = true;
-            },
-            function (err) {
-                page.tx = ({});
-                page.loaded = true;
-            });
-    }
 }

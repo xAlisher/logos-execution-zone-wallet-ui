@@ -3,15 +3,28 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Logos.Controls
 import Logos.Theme
-import "../components"
+import "components"
 
+// The Explorer's own sequencer: the node and channel it reads, the raw config behind them,
+// Save & restart, and Delete cache. Data in, signals out: the top view saves and deletes,
+// and says how it went in `reply`. Shown in Settings.
 ColumnLayout {
     id: page
 
     spacing: Theme.spacing.medium
 
-    property var explorer
-    readonly property var backend: explorer ? explorer.backend : null
+    // --- inputs ---
+    // The config in effect ("" before the first save) and the built-in default. Read once,
+    // as the form is created.
+    property string configText: ""
+    property string defaultConfig: ""
+    // How the last save or cache delete went: { text, isError, savedJson }.
+    property var reply: ({})
+
+    // --- outputs ---
+    signal saveRequested(string json)
+    signal resetCacheRequested()
+
     property bool statusIsError: false
     // Armed by the first "Delete Cache" tap; a second tap actually wipes.
     property bool confirmingReset: false
@@ -22,21 +35,16 @@ ColumnLayout {
     property bool seedingEditor: false
 
     Component.onCompleted: {
-        if (!page.backend)
-            return;
-        var base = (page.backend.configText && page.backend.configText.length > 0)
-                 ? page.backend.configText : page.backend.defaultConfig;
+        var base = page.configText.length > 0 ? page.configText : page.defaultConfig;
         page.populateFrom(base);
         page.seedEditor(base);
     }
 
-    // Surface backend-side failures (write/start) in the status line.
-    Connections {
-        target: page.backend
-        ignoreUnknownSignals: true
-        function onError(message) {
-            page.setStatus(message, true);
-        }
+    onReplyChanged: {
+        if (page.reply.text !== undefined)
+            page.setStatus(page.reply.text, page.reply.isError === true);
+        if (page.reply.savedJson)
+            page.seedEditor(page.reply.savedJson);
     }
 
 
@@ -57,36 +65,6 @@ ColumnLayout {
         placeholder: "64 hex characters"
         errorText: text.trim() === "" || /^[0-9a-fA-F]{64}$/.test(text.trim())
                    ? "" : "Must be exactly 64 hex characters"
-    }
-
-    ExFormField {
-        id: intervalField
-        // The v0.4 sequencer has no such option; kept only so the old bindings resolve.
-        visible: false
-        Layout.fillWidth: true
-        label: "Polling Interval"
-        placeholder: "1s"
-        errorText: text.trim() === "" || /^\d+(ms|s|m|h)$/.test(text.trim())
-                   ? "" : "Must look like 500ms, 1s, 2m or 1h"
-    }
-
-    ColumnLayout {
-        // Likewise not a v0.4 sequencer option.
-        visible: false
-        Layout.fillWidth: true
-        spacing: 0
-
-        LogosCheckbox {
-            id: chainResetToggle
-            text: "Allow chain reset"
-        }
-        LogosText {
-            Layout.fillWidth: true
-            wrapMode: Text.WordWrap
-            text: "Wipe the local index and re-sync when the channel serves a different chain."
-            color: Theme.palette.textMuted
-            font.pixelSize: Theme.typography.secondaryText
-        }
     }
 
     // Advanced ▸ raw JSON — escape hatch for auth / cross_zone /
@@ -185,8 +163,6 @@ ColumnLayout {
         var bc = obj.bedrock_config || {};
         addrField.text = bc.node_url || bc.addr || "";
         channelField.text = bc.channel_id || obj.channel_id || "";
-        intervalField.text = obj.consensus_info_polling_interval || "1s";
-        chainResetToggle.checked = obj.allow_chain_reset === true;
     }
 
     // "" when all form fields are valid, else the first problem.
@@ -195,28 +171,22 @@ ColumnLayout {
             return "Bedrock address must start with http:// or https://.";
         if (!/^[0-9a-fA-F]{64}$/.test(channelField.text.trim()))
             return "Channel ID must be exactly 64 hex characters.";
-        if (intervalField.visible && !/^\d+(ms|s|m|h)$/.test(intervalField.text.trim()))
-            return "Polling interval must look like 500ms, 1s, 2m or 1h.";
         return "";
     }
 
     function resetToDefault() {
-        if (!page.backend)
-            return;
         page.confirmingReset = false;
-        page.populateFrom(page.backend.defaultConfig);
-        page.seedEditor(page.backend.defaultConfig);
+        page.populateFrom(page.defaultConfig);
+        page.seedEditor(page.defaultConfig);
         page.setStatus("", false);
     }
 
     // Delete the sequencer's RocksDB cache and re-sync. First tap arms; a second
     // tap confirms (it's destructive — wipes the local index).
     function resetCache() {
-        if (!page.backend)
-            return;
         // Nothing to reset to until a config has been saved; don't arm the
         // destructive confirm — point the user at Save first.
-        if (!page.backend.configText || page.backend.configText.length === 0) {
+        if (page.configText.length === 0) {
             page.confirmingReset = false;
             page.setStatus("Save a sequencer config first, then you can delete the cache.", true);
             return;
@@ -227,26 +197,13 @@ ColumnLayout {
             return;
         }
         page.confirmingReset = false;
-        page.setStatus("Deleting cache…", false);
-        logos.watch(page.backend.resetSequencerCache(),
-            function (ok) {
-                if (ok) {
-                    page.setStatus("Cache deleted. Sequencer restarting…", false);
-                    page.explorer.goHome();
-                }
-                // On failure the backend emits error() (shown by onError above).
-            },
-            function (err) {
-                page.setStatus("Error: " + err, true);
-            });
+        page.resetCacheRequested();
     }
 
     // Merge the form-managed keys into the base JSON (the user-edited raw
     // JSON if dirty, else the saved config) and save+restart. Unknown keys
     // (auth, cross_zone, bridge_lock_holdings, ...) are preserved.
     function save() {
-        if (!page.backend)
-            return;
         // A save cancels a pending cache-delete confirmation.
         page.confirmingReset = false;
 
@@ -257,8 +214,7 @@ ColumnLayout {
         }
 
         var base = page.jsonDirty ? editor.text
-                 : ((page.backend.configText && page.backend.configText.length > 0)
-                    ? page.backend.configText : page.backend.defaultConfig);
+                 : (page.configText.length > 0 ? page.configText : page.defaultConfig);
         var obj;
         try {
             obj = JSON.parse(base);
@@ -287,13 +243,12 @@ ColumnLayout {
         // Edits that cancel out (or a Save with nothing touched) shouldn't
         // bounce the sequencer — compare semantically so formatting differences
         // with the stored JSON don't force a restart.
-        var current = page.backend.configText;
+        var current = page.configText;
         if (current && current.length > 0) {
             try {
                 if (JSON.stringify(JSON.parse(current)) === JSON.stringify(obj)) {
                     page.seedEditor(out);
                     page.setStatus("", false);
-                    page.explorer.goHome();
                     return;
                 }
             } catch (e) {
@@ -301,19 +256,6 @@ ColumnLayout {
             }
         }
 
-        page.setStatus("Saving…", false);
-        logos.watch(page.backend.applyConfigJson(out),
-            function (ok) {
-                if (ok) {
-                    page.seedEditor(out);
-                    page.setStatus("Saved. Sequencer starting…", false);
-                    page.explorer.goHome();
-                }
-                // On failure the backend emits error() with a specific reason
-                // (shown by onError above) — don't clobber it with a generic line.
-            },
-            function (err) {
-                page.setStatus("Error: " + err, true);
-            });
+        page.saveRequested(out);
     }
 }

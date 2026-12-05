@@ -5,20 +5,22 @@ import Logos.Controls
 import Logos.Theme
 import "../components"
 
+// One account: its balance and nonce, its actor states, then its latest transactions.
 Item {
     id: page
 
-    property var explorer
-    readonly property var backend: explorer ? explorer.backend : null
+    // --- inputs ---
     property string accountId: ""
-
+    // The account as the Explorer answered, once `loaded`; its transactions once `txsLoaded`.
     property var account: ({})
-    readonly property var actorStates: account && account.actorStates ? account.actorStates : []
     property bool loaded: false
     property var txs: []
     property bool txsLoaded: false
 
-    Component.onCompleted: page.fetch()
+    // --- outputs ---
+    signal txOpened(string hash)
+
+    readonly property var actorStates: account && account.actorStates ? account.actorStates : []
 
     Flickable {
         anchors.fill: parent
@@ -103,7 +105,7 @@ Item {
                 delegate: ExTxRow {
                     Layout.fillWidth: true
                     tx: modelData
-                    onClicked: page.explorer.navigateTx(modelData.hash)
+                    onClicked: page.txOpened(modelData.hash)
                 }
             }
 
@@ -111,26 +113,4 @@ Item {
         }
     }
 
-    function fetch() {
-        if (!page.backend)
-            return;
-        logos.watch(page.backend.getAccount(page.accountId),
-            function (result) {
-                page.account = result || ({});
-                page.loaded = true;
-            },
-            function (err) {
-                page.account = ({});
-                page.loaded = true;
-            });
-        logos.watch(page.backend.getTransactionsByAccount(page.accountId, 0, 10),
-            function (result) {
-                page.txs = result || [];
-                page.txsLoaded = true;
-            },
-            function (err) {
-                page.txs = [];
-                page.txsLoaded = true;
-            });
-    }
 }

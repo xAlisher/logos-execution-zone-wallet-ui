@@ -667,25 +667,106 @@ Rectangle {
         ExplorerChip { objectName: "lezExplorerChip" + parent.tag }
     }
 
-    // The Explorer's calls, for its block in Settings.
-    ExplorerBackendAdapter {
-        id: explorerSettingsBackend
-        walletBackend: root.backend
+    // ---- The Explorer's calls ----------------------------------------------
+    // The Explorer tab (ExplorerView) and its block in Settings take data and send signals;
+    // every backend call and intent they need is made here, and the answers go back as data:
+    //   page:          the shown Explorer page's data, { key, loaded, value, txs, txsLoaded },
+    //                  for the page ExplorerView last asked for (pageDataWanted)
+    //   settingsReply: how the last Settings save or cache delete went,
+    //                  { text, isError, savedJson }
+    QtObject {
+        id: explorerStore
+
+        property var page: ({})
+        property var settingsReply: ({})
+
+        // An answer for a page counts only while that page is still the one asked for.
+        function put(key, fields) {
+            if (explorerStore.page.key === key)
+                explorerStore.page = Object.assign({}, explorerStore.page, fields)
+        }
+
+        function load(page, quietly) {
+            if (!root.backend || !page)
+                return
+            const key = page.key
+            // Asked again for the page shown: keep what it shows until the answer comes.
+            if (!quietly || explorerStore.page.key !== key)
+                explorerStore.page = { key: key, loaded: false, value: ({}), txs: [], txsLoaded: false }
+            const found = (value) => explorerStore.put(key, { loaded: true, value: value || ({}) })
+            const none = () => explorerStore.put(key, { loaded: true, value: ({}) })
+            if (page.type === "block") {
+                logos.watch(root.backend.explorerGetBlockById(String(page.param)), found, none)
+            } else if (page.type === "tx") {
+                logos.watch(root.backend.explorerGetTransaction(page.param), found, none)
+            } else if (page.type === "account") {
+                logos.watch(root.backend.explorerGetAccount(page.param), found, none)
+                logos.watch(root.backend.explorerGetTransactionsByAccount(page.param, 0, 10),
+                    (txs) => explorerStore.put(key, { txsLoaded: true, txs: txs || [] }),
+                    () => explorerStore.put(key, { txsLoaded: true, txs: [] }))
+            }
+        }
+
+        function search(query, inPlace) {
+            if (!root.backend)
+                return
+            const answer = (results) => {
+                if (explorerLoader.item)
+                    explorerLoader.item.searchAnswered(query, results, inPlace)
+            }
+            logos.watch(root.backend.explorerSearch(query), answer, () => answer(null))
+        }
+
+        function loadMore() {
+            if (root.backend)
+                root.backend.explorerLoadMoreBlocks()  // void slot: the blocks arrive in the PROP
+        }
+
+        // Raise whoever can manage the node.
+        function launchBlockchainApp() {
+            if (typeof logos === "undefined" || typeof logos.request !== "function")
+                return
+            // Declared under `uses` in metadata.json: Basecamp refuses an undeclared intent
+            // (not_declared) and the button then does nothing.
+            logos.request("basecamp.apps.launch", { app: "blockchain_ui" }, function (res) {
+                console.log("[lez] basecamp.apps.launch blockchain_ui:", JSON.stringify(res))
+            })
+        }
+
+        function reply(text, isError, savedJson) {
+            explorerStore.settingsReply = { text: text, isError: isError, savedJson: savedJson || "" }
+        }
+
+        // On failure the backend also emits explorerError with the reason (below).
+        function saveSettings(json) {
+            if (!root.backend)
+                return
+            explorerStore.reply(qsTr("Saving…"), false)
+            logos.watch(root.backend.explorerApplyConfigJson(json),
+                (ok) => { if (ok) explorerStore.reply(qsTr("Saved. Sequencer starting…"), false, json) },
+                (err) => explorerStore.reply(qsTr("Error: %1").arg(err), true))
+        }
+
+        function resetCache() {
+            if (!root.backend)
+                return
+            explorerStore.reply(qsTr("Deleting cache…"), false)
+            logos.watch(root.backend.explorerResetSequencerCache(),
+                (ok) => { if (ok) explorerStore.reply(qsTr("Cache deleted. Sequencer restarting…"), false) },
+                (err) => explorerStore.reply(qsTr("Error: %1").arg(err), true))
+        }
+    }
+    Connections {
+        target: root.backend
+        ignoreUnknownSignals: true
+        function onExplorerError(message) { explorerStore.reply(message, true) }
     }
 
     NodeOfflineDialog {
         id: nodeOfflineDialog
         nodeUrl: root.explorerStatus.nodeUrl || ""
-        onOpenBlockchainAppRequested: {
-            if (typeof logos !== "undefined" && typeof logos.request === "function")
-                // Declared under `uses` in metadata.json: Basecamp refuses an undeclared intent
-                // (not_declared) and the button then does nothing.
-                logos.request("basecamp.apps.launch", { app: "blockchain_ui" }, function (res) {
-                    console.log("[lez] basecamp.apps.launch blockchain_ui:", JSON.stringify(res))
-                })
-        }
+        onOpenBlockchainAppRequested: explorerStore.launchBlockchainApp()
     }
-
 
     signal tabReselected(string key)
     readonly property var tabKeys: d.isWalletOpen
@@ -807,7 +888,17 @@ Rectangle {
         anchors.bottom: parent.bottom
         visible: root.currentTab === "explorer"
         active: false
-        sourceComponent: ExplorerView { walletBackend: root.backend }
+        sourceComponent: ExplorerView {
+            recentBlocks: root.backend ? root.backend.explorerRecentBlocks : []
+            chainHeight: root.backend ? root.backend.explorerChainHeight : 0
+            connectionStatus: root.backend ? root.backend.explorerConnectionStatus : ""
+            syncStatus: root.explorerStatus
+            pageData: explorerStore.page
+            onPageDataWanted: (page, quietly) => explorerStore.load(page, quietly)
+            onSearchRequested: (query, inPlace) => explorerStore.search(query, inPlace)
+            onLoadMoreRequested: explorerStore.loadMore()
+            onOpenBlockchainAppRequested: explorerStore.launchBlockchainApp()
+        }
     }
 
     StackView {
@@ -945,7 +1036,12 @@ Rectangle {
                 sequencerAddr: backend ? backend.sequencerAddr : ""
                 channelId: root.backend ? root.backend.channelId : ""
                 accountInfo: accountInfoStore.entries
-                explorerBackend: explorerSettingsBackend
+                explorerIndexerUrl: root.backend ? root.backend.explorerIndexerUrl : ""
+                explorerConfigText: root.backend ? root.backend.explorerConfigText : ""
+                explorerDefaultConfig: root.backend ? root.backend.explorerDefaultConfig : ""
+                explorerSettingsReply: explorerStore.settingsReply
+                onExplorerSaveRequested: (json) => explorerStore.saveSettings(json)
+                onExplorerResetCacheRequested: explorerStore.resetCache()
                 bridgeInNote: bridgeIn.note
                 bridgeInNoteIsError: bridgeIn.noteIsError
                 onAccountInfoWanted: (accountIdHex) => accountInfoStore.want(accountIdHex)

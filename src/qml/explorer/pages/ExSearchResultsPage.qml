@@ -5,13 +5,18 @@ import Logos.Controls
 import Logos.Theme
 import "../components"
 
+// What a search found: blocks, transactions and accounts, each a list.
 Item {
     id: page
 
-    property var explorer
-    readonly property var backend: explorer ? explorer.backend : null
+    // --- inputs ---
     property var results: ({ blocks: [], transactions: [], accounts: [] })
     property string query: ""
+
+    // --- outputs ---
+    signal blockOpened(var blockId)
+    signal txOpened(string hash)
+    signal accountOpened(string accountId)
 
     readonly property var blocks: results && results.blocks ? results.blocks : []
     readonly property var transactions: results && results.transactions ? results.transactions : []
@@ -50,7 +55,7 @@ Item {
                 delegate: ExBlockRow {
                     Layout.fillWidth: true
                     block: modelData
-                    onClicked: page.explorer.navigateBlock(modelData.blockId)
+                    onClicked: page.blockOpened(modelData.blockId)
                 }
             }
 
@@ -64,7 +69,7 @@ Item {
                 delegate: ExTxRow {
                     Layout.fillWidth: true
                     tx: modelData
-                    onClicked: page.explorer.navigateTx(modelData.hash)
+                    onClicked: page.txOpened(modelData.hash)
                 }
             }
 
@@ -78,7 +83,7 @@ Item {
                 delegate: ExAccountRow {
                     Layout.fillWidth: true
                     account: modelData
-                    onClicked: page.explorer.navigateAccount(modelData.accountId)
+                    onClicked: page.accountOpened(modelData.accountId)
                 }
             }
 

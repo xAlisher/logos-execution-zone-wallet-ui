@@ -5,17 +5,19 @@ import Logos.Controls
 import Logos.Theme
 import "../components"
 
+// One block: its header, then its transactions.
 Item {
     id: page
 
-    property var explorer
-    readonly property var backend: explorer ? explorer.backend : null
+    // --- inputs ---
     property var blockId: 0
-
+    // The block as the Explorer answered ({} when it has none), once `loaded`.
     property var block: ({})
     property bool loaded: false
 
-    Component.onCompleted: page.fetch()
+    // --- outputs ---
+    signal blockOpened(var blockId)
+    signal txOpened(string hash)
 
     Flickable {
         anchors.fill: parent
@@ -65,7 +67,7 @@ Item {
                         HoverHandler { id: prevHover; enabled: page.blockId > 1 }
                         TapHandler {
                             enabled: page.blockId > 1
-                            onTapped: page.explorer.navigateBlock(Number(page.blockId) - 1)
+                            onTapped: page.blockOpened(Number(page.blockId) - 1)
                         }
                     }
                     ExCopyButton {
@@ -98,7 +100,7 @@ Item {
                 delegate: ExTxRow {
                     Layout.fillWidth: true
                     tx: modelData
-                    onClicked: page.explorer.navigateTx(modelData.hash)
+                    onClicked: page.txOpened(modelData.hash)
                 }
             }
 
@@ -106,17 +108,4 @@ Item {
         }
     }
 
-    function fetch() {
-        if (!page.backend)
-            return;
-        logos.watch(page.backend.getBlockById(String(page.blockId)),
-            function (result) {
-                page.block = result || ({});
-                page.loaded = true;
-            },
-            function (err) {
-                page.block = ({});
-                page.loaded = true;
-            });
-    }
 }
