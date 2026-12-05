@@ -15,6 +15,7 @@
   ],
   "uses": [
     {"intent": "blockchain.receive_address", "cardinality": "single"},
+    {"intent": "basecamp.apps.launch"},
     {"intent": "blockchain.bridge", "cardinality": "single"}
   ],
   "nix": {

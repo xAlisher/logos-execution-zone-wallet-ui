@@ -5,14 +5,19 @@ import Logos.Theme
 import Logos.Controls
 import Logos.Layouts
 
+import "../explorer/pages"
+
 // Settings, as form fields like Send and Bridge: the wallet's network and file (set when it
-// was created, shown so they can be checked), and how to use another wallet or network.
+// was created, shown so they can be checked), how to use another wallet or network, and the
+// Explorer's settings.
 ColumnLayout {
     id: root
 
     property string networkName: ""
     property string sequencerAddr: ""
     property string storagePath: ""
+    // The Explorer's backend calls (ExplorerBackendAdapter).
+    property var explorerBackend: null
 
     spacing: Theme.spacing.large
 
@@ -79,6 +84,54 @@ ColumnLayout {
             font.pixelSize: Theme.typography.secondaryText
             textFormat: Text.StyledText
             text: qsTr("A wallet stays open until you quit Basecamp. To use another wallet, or " + "a wallet on another network: quit Basecamp, open it again, open LEZ and " + "choose <b>Create new or unlock other wallet</b>.")
+        }
+    }
+
+    // The Explorer's settings. The form reads its config once, as it is created: so only once
+    // there is one to give.
+    LogosFormField {
+        id: explorerField
+        objectName: "lezSettingsExplorer"
+        Layout.fillWidth: true
+        label: qsTr("Explorer")
+        // On a network with a known indexer the Explorer reads from it, and the settings
+        // below (its own sequencer) aren't used.
+        readonly property string indexer: root.explorerBackend ? root.explorerBackend.indexerUrl : ""
+        ColumnLayout {
+            spacing: Theme.spacing.small
+            LogosText {
+                Layout.fillWidth: true
+                visible: explorerField.indexer.length > 0
+                wrapMode: Text.WordWrap
+                color: Theme.palette.textSecondary
+                font.pixelSize: Theme.typography.secondaryText
+                text: qsTr("Reading from this network's indexer:")
+            }
+            Value {
+                visible: explorerField.indexer.length > 0
+                value: explorerField.indexer
+            }
+            LogosText {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                color: Theme.palette.textSecondary
+                font.pixelSize: Theme.typography.secondaryText
+                text: explorerField.indexer.length > 0
+                      ? qsTr("Without an indexer the Explorer rebuilds LEZ blocks itself from a Logos "
+                             + "Blockchain node, with these settings:")
+                      : qsTr("The Explorer rebuilds LEZ blocks from a Logos Blockchain node and the LEZ "
+                             + "channel on it. It starts with these settings; Save restarts it.")
+            }
+            Loader {
+                Layout.fillWidth: true
+                active: root.explorerBackend !== null && root.explorerBackend.defaultConfig.length > 0
+                sourceComponent: ExSettingsPage {
+                    explorer: QtObject {
+                        readonly property QtObject backend: root.explorerBackend
+                        function goHome() {}
+                    }
+                }
+            }
         }
     }
 }

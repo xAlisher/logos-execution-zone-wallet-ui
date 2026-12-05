@@ -18,6 +18,7 @@ Item {
 
     signal setupRequested()
     signal unlockRequested(string password)
+    signal exploreRequested()
 
     // An empty password is sent too: a wallet created without one opens with it, and the
     // wallet module answers for an encrypted one. The field never keeps what was typed.
@@ -155,6 +156,20 @@ Item {
                 root.errorMessage = ""
                 root.setupRequested()
             }
+        }
+
+        // The chain needs no wallet: the Explorer is one step away from the way in.
+        LogosText {
+            objectName: "lezExploreButton"
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredHeight: 44
+            verticalAlignment: Text.AlignVCenter
+            text: qsTr("Explore the chain")
+            color: Theme.palette.primary
+            font.pixelSize: Theme.typography.secondaryText
+            font.underline: exploreHover.hovered
+            HoverHandler { id: exploreHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { enabled: !root.busy; onTapped: root.exploreRequested() }
         }
     }
 }

@@ -30,6 +30,8 @@ Item {
     signal labelRequested(string accountId, bool isPublic)
     // This public account's initial key and on-chain state are wanted (they arrive in accountInfo).
     signal accountInfoWanted(string accountIdHex)
+    // Open this public account in the Explorer tab.
+    signal viewInExplorerRequested(string accountIdBase58)
 
     readonly property bool isPublic: row ? row.isPublic : true
     readonly property string address: row ? row.address : ""
@@ -192,6 +194,13 @@ Item {
                             visible: renameButton.named && renameHover.hovered
                             text: qsTr("The wallet can't change a name once it is set yet.")
                         }
+                    }
+                    // Public only: a private account isn't on chain in the clear.
+                    LogosButton {
+                        objectName: "lezAccountPageExplorer"
+                        visible: root.isPublic
+                        text: qsTr("View in explorer")
+                        onClicked: root.viewInExplorerRequested(root.address)
                     }
                 }
             }

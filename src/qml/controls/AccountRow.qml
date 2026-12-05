@@ -26,6 +26,7 @@ Rectangle {
     readonly property bool narrow: width < 360
 
     signal labelRequested(string accountId, bool isPublic)
+    signal viewInExplorerRequested(string accountIdBase58)
     // A click on the row itself (not on one of its buttons): open the account's page.
     signal opened()
 
@@ -128,6 +129,16 @@ Rectangle {
                     LogosToolTip { text: qsTr("Copy address"); visible: parent.hovered; delay: 400 }
                 }
                 Item { Layout.fillWidth: true }
+                // Public accounts only: private ones aren't on chain in the clear.
+                LogosIconButton {
+                    objectName: "lezViewAccountInExplorerButton"
+                    visible: root.isPublic
+                    flat: true; size: 24; iconSize: 16
+                    iconSource: Qt.resolvedUrl("../icons/explorer.svg")
+                    iconColor: hovered ? Theme.palette.text : Theme.palette.textTertiary
+                    onClicked: root.viewInExplorerRequested(root.address)
+                    LogosToolTip { text: qsTr("View in explorer"); visible: parent.hovered; delay: 400 }
+                }
             }
 
             RowLayout {

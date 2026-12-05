@@ -5,8 +5,9 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 
-// The unlocked LEZ app's wallet pages, one per tab: Accounts, Send, Bridge, Settings.
-// Each is a centred column, at most pageMaxWidth wide, as in the other wallet apps.
+// The unlocked LEZ app's wallet pages, one per tab: Accounts, Send, Bridge, Settings
+// (Explorer is the frame's own). Each is a centred column, at most pageMaxWidth wide, as in
+// the other wallet apps.
 Item {
     id: root
 
@@ -47,6 +48,8 @@ Item {
     // How the last L1 → LEZ bridge request went, in words ("" for none yet).
     property string bridgeInNote: ""
     property bool bridgeInNoteIsError: false
+    // The Explorer's backend calls, for its block in Settings (ExplorerBackendAdapter).
+    property var explorerBackend: null
 
     // --- outputs ---
     signal createPublicAccountRequested()
@@ -64,6 +67,9 @@ Item {
     signal accountInfoWanted(string accountIdHex)
     // Open the Blockchain app's Bridge with this public account as the recipient.
     signal bridgeInRequested(string accountIdHex)
+    // Open a sent transaction, or a public account, in the Explorer tab.
+    signal viewTxInExplorerRequested(string txHash)
+    signal viewAccountInExplorerRequested(string accountIdBase58)
     // A tab the page wants shown, e.g. Send from an account's page.
     signal tabRequested(string key)
 
@@ -100,6 +106,7 @@ Item {
                 onCreatePublicAccountRequested: root.createPublicAccountRequested()
                 onCreatePrivateAccountRequested: root.createPrivateAccountRequested()
                 onLabelRequested: (accountId, isPublic) => root.labelRequested(accountId, isPublic)
+                onViewAccountInExplorerRequested: (id) => root.viewAccountInExplorerRequested(id)
                 onAccountOpened: (id) => root.openAccountId = id
             }
             AccountPage {
@@ -115,6 +122,7 @@ Item {
                     sendPanel.preselect(id, isPublic)
                 }
                 onLabelRequested: (accountId, isPublic) => root.labelRequested(accountId, isPublic)
+                onViewInExplorerRequested: (id) => root.viewAccountInExplorerRequested(id)
             }
         }
 
@@ -158,6 +166,7 @@ Item {
                     transferResultIsError: root.transferResultIsError
                     transferPending: root.transferPending
                     transferProving: root.transferProving
+                    onViewInExplorerRequested: (h) => root.viewTxInExplorerRequested(h)
                 }
             }
         }
@@ -200,6 +209,7 @@ Item {
                     transferResultIsError: root.transferResultIsError
                     transferPending: root.transferPending
                     transferProving: root.transferProving
+                    onViewInExplorerRequested: (h) => root.viewTxInExplorerRequested(h)
                 }
             }
         }
@@ -223,6 +233,7 @@ Item {
                     networkName: root.networkName
                     sequencerAddr: root.sequencerAddr
                     storagePath: root.storagePath
+                    explorerBackend: root.explorerBackend
                 }
             }
         }

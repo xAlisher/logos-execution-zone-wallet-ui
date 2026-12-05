@@ -8,6 +8,7 @@ import "views"
 import "popups"
 import "Base58.js" as Base58
 import "Format.js" as Format
+import "explorer"
 
 Rectangle {
     id: root
@@ -531,7 +532,7 @@ Rectangle {
         onDismissed: d.noticeMessage = ""
     }
 
-    // ---- The LEZ app's frame: title, network and wallet chips, tabs -----------
+    // ---- The LEZ app's frame: title, network chip, Wallet / Explorer -------
 
     // The network the open wallet talks to, by preset name.
     function networkNameOf(addr) {
@@ -543,11 +544,15 @@ Rectangle {
             if (String(presets[i][1] || "").replace(/\/+$/, "") === a) return presets[i][0]
         return qsTr("Custom")
     }
-    // ---- Tabs, by key. Unlocked: the app's tabs; on the way in: the wallet's own screens.
+    // ---- Tabs, by key. Unlocked: the app's six; on the way in: back to the wallet, or Explorer.
     property string currentTab: "wallet"
-    // The header's chips: the network, then the wallet's sync against it. Beside the title,
-    // or under the subtitle when the window is too narrow for them.
+    // The header's chips: the network, then the wallet and the Explorer, which sync
+    // separately (the wallet against the network, the Explorer through the local Blockchain
+    // node). Beside the title, or under the subtitle when the window is too narrow for all three.
     readonly property bool narrow: width < 760
+    readonly property var explorerStatus: root.backend && root.backend.explorerSyncStatus
+                                          ? root.backend.explorerSyncStatus : ({})
+    readonly property bool explorerNodeOffline: explorerStatus.nodeReachable === false
 
     component NetworkChip: LogosBadge {
         readonly property string name: root.networkNameOf(root.backend ? root.backend.sequencerAddr : "")
@@ -609,32 +614,100 @@ Rectangle {
         }
     }
 
-    // The chips in a row beside the title, or wrapping under it on a narrow window.
+    component ExplorerChip: LogosBadge {
+        readonly property string phase: root.explorerStatus.state || "Starting"
+        readonly property bool offline: root.explorerNodeOffline
+        readonly property bool failed: !offline && (phase === "Error" || phase === "Stalled"
+                                                    || (phase === "Stopped" && !!root.explorerStatus.error))
+        readonly property real target: Number(root.explorerStatus.targetSlot || 0)
+        readonly property int percent: target > 0
+            ? Math.min(99, Math.floor(100 * Number(root.explorerStatus.replayedSlot || 0) / target)) : 0
+        Layout.alignment: Qt.AlignVCenter
+        text: qsTr("Explorer") + " · " + (offline ? qsTr("Node offline")
+                                          : failed ? qsTr("Not running")
+                                          : phase === "CaughtUp" ? qsTr("Up to date")
+                                          : phase === "Syncing" ? (target > 0 ? qsTr("Syncing %1%").arg(percent)
+                                                                               : qsTr("Syncing"))
+                                          : phase === "Stopped" ? qsTr("Not running")
+                                          : qsTr("Starting"))
+        color: offline || failed ? Theme.palette.error
+             : phase === "CaughtUp" ? Theme.palette.success : Theme.palette.warning
+        HoverHandler { id: explorerChipHover; cursorShape: Qt.PointingHandCursor }
+        TapHandler {
+            onTapped: {
+                if (root.explorerNodeOffline) {
+                    nodeOfflineDialog.open()
+                } else {
+                    root.currentTab = "explorer"
+                }
+            }
+        }
+        LogosToolTip {
+            visible: explorerChipHover.hovered
+            delay: 400
+            placement: LogosToolTip.Bottom
+            text: offline ? qsTr("The Blockchain node isn't answering. Click for help.")
+                          : qsTr("The Explorer reads the chain through your Blockchain node.")
+        }
+    }
+
+    // The three chips in a row beside the title, or wrapping under it on a narrow window.
     component StatusChips: RowLayout {
         property string tag: ""
         spacing: Theme.spacing.small
         NetworkChip { objectName: "lezNetworkChip" + parent.tag }
         WalletChip { objectName: "lezWalletChip" + parent.tag }
+        ExplorerChip { objectName: "lezExplorerChip" + parent.tag }
     }
     component StatusChipsFlow: Flow {
         property string tag: ""
         spacing: Theme.spacing.small
         NetworkChip { objectName: "lezNetworkChip" + parent.tag }
         WalletChip { objectName: "lezWalletChip" + parent.tag }
+        ExplorerChip { objectName: "lezExplorerChip" + parent.tag }
     }
+
+    // The Explorer's calls, for its block in Settings.
+    ExplorerBackendAdapter {
+        id: explorerSettingsBackend
+        walletBackend: root.backend
+    }
+
+    NodeOfflineDialog {
+        id: nodeOfflineDialog
+        nodeUrl: root.explorerStatus.nodeUrl || ""
+        onOpenBlockchainAppRequested: {
+            if (typeof logos !== "undefined" && typeof logos.request === "function")
+                // Declared under `uses` in metadata.json: Basecamp refuses an undeclared intent
+                // (not_declared) and the button then does nothing.
+                logos.request("basecamp.apps.launch", { app: "blockchain_ui" }, function (res) {
+                    console.log("[lez] basecamp.apps.launch blockchain_ui:", JSON.stringify(res))
+                })
+        }
+    }
+
 
     signal tabReselected(string key)
     readonly property var tabKeys: d.isWalletOpen
-        ? ["balance", "send", "bridge", "settings"]
-        : ["wallet"]
+        ? ["balance", "send", "bridge", "explorer", "settings"]
+        : ["wallet", "explorer"]
     readonly property var tabTitles: ({ balance: qsTr("Accounts"), send: qsTr("Send"), bridge: qsTr("Bridge"),
+                                        explorer: qsTr("Explorer"),
                                         settings: qsTr("Settings"), wallet: qsTr("Wallet") })
     // A tab that isn't on the bar any more (the wallet opened or closed) falls back to the first.
     onTabKeysChanged: if (tabKeys.indexOf(currentTab) < 0) currentTab = tabKeys[0]
+    onCurrentTabChanged: if (currentTab === "explorer") explorerLoader.active = true
+
+    // The Explorer, at a page: it loads on its first visit.
+    function showInExplorer(open) {
+        root.currentTab = "explorer"
+        explorerLoader.active = true
+        Qt.callLater(function () { if (explorerLoader.item) open(explorerLoader.item) })
+    }
 
     // The frame belongs to the app, not to the way in: the welcome, unlock and setup screens
-    // stay full screen.
-    readonly property bool frameShown: d.isWalletOpen
+    // stay full screen (their card offers the Explorer instead).
+    readonly property bool frameShown: d.isWalletOpen || currentTab === "explorer"
 
     ColumnLayout {
         id: frameHeader
@@ -668,14 +741,15 @@ Rectangle {
                         objectName: "lezAppHelp"
                         title: qsTr("LEZ")
                         Accessible.name: qsTr("Help: LEZ")
-                        text: qsTr("Your wallet on the Logos Execution Zone. "
+                        text: qsTr("Your wallet on the Logos Execution Zone and an explorer for it. "
                                    + "Public accounts are visible on chain; private ones are known only "
-                                   + "to you, and transfers between them are proved on this computer.")
+                                   + "to you, and transfers between them are proved on this computer. "
+                                   + "The Explorer needs no wallet: it reads the chain from your node.")
                     }
                 }
                 LogosText {
                     objectName: "lezAppSubtitle"
-                    text: qsTr("Your LEZ accounts and transfers.")
+                    text: qsTr("Your LEZ accounts, transfers and the chain.")
                     color: Theme.palette.textSecondary
                     font.pixelSize: Theme.typography.secondaryText
                 }
@@ -723,6 +797,19 @@ Rectangle {
         }
     }
 
+    // The Explorer tab: works with no wallet open; loaded on its first visit.
+    Loader {
+        id: explorerLoader
+        objectName: "lezExplorerLoader"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: frameHeader.bottom
+        anchors.bottom: parent.bottom
+        visible: root.currentTab === "explorer"
+        active: false
+        sourceComponent: ExplorerView { walletBackend: root.backend }
+    }
+
     StackView {
         id: stackView
         anchors.left: parent.left
@@ -730,6 +817,7 @@ Rectangle {
         anchors.top: root.frameShown ? frameHeader.bottom : parent.top
         anchors.topMargin: root.frameShown ? Theme.spacing.small : 0
         anchors.bottom: parent.bottom
+        visible: root.currentTab !== "explorer"
 
         Component {
             id: loadingView
@@ -766,6 +854,7 @@ Rectangle {
                         }
                     )
                 }
+                onExploreRequested: root.showInExplorer(function (ex) { ex.goHome() })
                 onDefaultPathsWanted: {
                     if (!backend) return
                     logos.watch(backend.defaultWalletFiles(),
@@ -851,9 +940,12 @@ Rectangle {
                     target: root
                     function onTabReselected(key) { if (key === "balance") dashboardView.openAccountId = "" }
                 }
+                onViewTxInExplorerRequested: (txHash) => root.showInExplorer(function (ex) { ex.navigateTx(txHash) })
+                onViewAccountInExplorerRequested: (id) => root.showInExplorer(function (ex) { ex.navigateAccount(id) })
                 sequencerAddr: backend ? backend.sequencerAddr : ""
                 channelId: root.backend ? root.backend.channelId : ""
                 accountInfo: accountInfoStore.entries
+                explorerBackend: explorerSettingsBackend
                 bridgeInNote: bridgeIn.note
                 bridgeInNoteIsError: bridgeIn.noteIsError
                 onAccountInfoWanted: (accountIdHex) => accountInfoStore.want(accountIdHex)
