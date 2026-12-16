@@ -194,6 +194,7 @@ LEZWalletBackend::LEZWalletBackend(QObject* parent)
     setSyncProblem(SYNC_OK);
     setDepositRequest(QString());
     setDepositRequester(QString());
+    setPaymentRequest(QVariantMap());
 
     // Load persisted config/storage paths.
     QSettings s(SETTINGS_ORG, SETTINGS_APP);
@@ -224,6 +225,8 @@ LEZWalletBackend::LEZWalletBackend(QObject* parent)
                 setDepositRequester(requester);
                 setDepositRequest(request);
             });
+    connect(m_intents, &LezIntents::paymentRequestChanged, this,
+            [this](const QVariantMap& request) { setPaymentRequest(request); });
     setAskOutcomes(m_intents->outcomes());
     connect(m_intents, &LezIntents::asked, this, [this] { setAskOutcomes(m_intents->outcomes()); });
     connect(m_intents, &LezIntents::closed, this, [this] { unloadFinished(); });
@@ -1144,6 +1147,16 @@ QString LEZWalletBackend::answerDepositRequest(QString request, QString accountI
 void LEZWalletBackend::declineDepositRequest(QString request)
 {
     m_intents->declineDeposit(request);
+}
+
+QString LEZWalletBackend::presentPaymentRequest(QString request)
+{
+    return m_intents->presentPayment(request);
+}
+
+void LEZWalletBackend::dismissPaymentRequest(QString request)
+{
+    m_intents->dismissPayment(request);
 }
 
 void LEZWalletBackend::askBridge(QString accountIdHex, QString label)

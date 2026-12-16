@@ -88,6 +88,11 @@
               || { echo "FAIL: the backend's metadata.json does not ask for $intent"; exit 1; }
           done
           echo "PASS: the backend's metadata.json provides lez.choose_deposit_account and asks for what the app asks"
+          # The donation link: reachable from basecamp:// links, with the params the backend decodes.
+          jq -e '.provides | any(.intent == "lez.transfers.request" and .web == true
+                   and ([.params[].name] == ["to", "amount", "label"]))' "$meta" > /dev/null \
+            || { echo "FAIL: the backend's metadata.json does not provide lez.transfers.request to links"; exit 1; }
+          echo "PASS: the backend's metadata.json provides lez.transfers.request, reachable from links"
           touch $out
         '';
 

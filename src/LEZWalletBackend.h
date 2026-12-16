@@ -39,8 +39,8 @@ public:
     void onContextReady() override;
 
     /// intents_module's delivery, through the generated glue, which takes it from intents_module
-    /// only: lez.choose_deposit_account, which waits for the person (depositRequest). LezIntents
-    /// keeps it.
+    /// only: lez.choose_deposit_account and lez.transfers.request, which wait for the person
+    /// (depositRequest, paymentRequest). LezIntents keeps them.
     QString deliver(const QString& dispatch, const QString& intent, const QString& paramsJson,
                     const QString& requester);
 
@@ -86,6 +86,8 @@ public slots:
     QString presentDepositRequest(QString request) override;
     QString answerDepositRequest(QString request, QString accountIdHex) override;
     void declineDepositRequest(QString request) override;
+    QString presentPaymentRequest(QString request) override;
+    void dismissPaymentRequest(QString request) override;
     void askBridge(QString accountIdHex, QString label) override;
     void askReceiveAddress() override;
     void askOpenBlockchainApp() override;

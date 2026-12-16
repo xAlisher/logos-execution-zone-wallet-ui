@@ -31,7 +31,12 @@
     }
   },
   "provides": [
-    {"intent": "lez.choose_deposit_account"}
+    {"intent": "lez.choose_deposit_account"},
+    {"intent": "lez.transfers.request", "web": true,
+     "params": [{"name": "to", "type": "string", "required": true},
+                {"name": "amount", "type": "string"},
+                {"name": "label", "type": "string"}],
+     "result": [{"name": "status", "type": "string", "required": true}]}
   ],
   "uses": [
     {"intent": "blockchain.receive_address", "cardinality": "single"},

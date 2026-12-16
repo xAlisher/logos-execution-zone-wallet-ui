@@ -20,7 +20,7 @@
 struct LogosModules;
 
 // The LEZ app's intents, through intents_module: what its backend answers
-// (lez.choose_deposit_account) and asks (blockchain.bridge, blockchain.receive_address,
+// (lez.choose_deposit_account, lez.transfers.request) and asks (blockchain.bridge, blockchain.receive_address,
 // basecamp.apps.launch). The backend owns one, forwards its slots and deliveries here, and shows
 // what it reports; the view shows it. It reaches intents_module only, so tests/backend drives it
 // against a fake of that alone.
@@ -32,10 +32,10 @@ public:
     // intents_module, once the backend's context is ready.
     void attach(LogosModules* modules);
 
-    // lez.choose_deposit_account, from intents_module (the generated glue takes it from
-    // intents_module only). It waits for the person; a newer one replaces it, answered
-    // cancelled. One taken while the app closes is answered cancelled, and the close waits for
-    // each answer; once the close is done, one is refused.
+    // lez.choose_deposit_account or lez.transfers.request, from intents_module (the generated
+    // glue takes it from intents_module only). It waits for the person; a newer one of the same
+    // intent replaces it, answered cancelled. One taken while the app closes is answered
+    // cancelled, and the close waits for each answer; once the close is done, one is refused.
     QString deliver(const QString& dispatch, const QString& intent, const QString& paramsJson,
                     const QString& requester);
     // The person picked an account for `request`; `target` is its deposit target, built by the
@@ -47,9 +47,15 @@ public:
     // `request` is answered `error` (`why` for the log), if it is the one waiting.
     void refuseDeposit(const QString& request, const QString& error, const QString& why);
 
-    // lez.transfers.request (stub: not implemented yet).
+    // lez.transfers.request: a link or an app asks the person to pay (src/payment_request.h
+    // decodes it; one that doesn't decode is answered bad_request and shown as refused). It waits
+    // until the view shows it filled in on Send: presentPayment() answers it ok {status: shown}
+    // and returns "", or "replaced" when `request` isn't the one waiting. dismissPayment() ends
+    // it: answered cancelled if it was still waiting, else just gone.
     QString presentPayment(const QString& request);
     void dismissPayment(const QString& request);
+    // What the view shows, as LEZWalletBackend.rep's paymentRequest; {} when none.
+    QVariantMap payment() const { return m_payment; }
 
     // Asks from the person's click. A newer ask of the same intent withdraws the older one. An
     // empty bridge target is "no_target" at once.
@@ -72,6 +78,7 @@ public:
 signals:
     // The deposit request waiting for the person, "" when none, and the asking app.
     void depositRequestChanged(const QString& request, const QString& requester);
+    // payment() changed.
     void paymentRequestChanged(const QVariantMap& request);
     // An ask ended; outcomes() has it.
     void asked(const QString& intent, const QString& outcome, const QString& dataJson);
@@ -80,6 +87,10 @@ signals:
 
 private:
     void showDepositRequest();
+    void takePayment(const QString& dispatch, const QString& requester, const QString& paramsJson);
+    void answerPayments(const DepositRequests::Answers& answers);
+    // m_payment, from what waits (or `shown` / `refused` as given), and its expiry.
+    void setPayment(const QVariantMap& payment);
     void answerDeposits(const DepositRequests::Answers& answers);
     qint64 now();
     // Ends a delivery: its answer is settled once intents_module replied, or its last try failed.
@@ -115,6 +126,11 @@ private:
     // The request waiting for the person; m_expiry drops it at intents_module's deadline.
     DepositRequests m_deposits;
     QTimer m_expiry;
+    // lez.transfers.request waiting to be shown: the same bookkeeping as a deposit request (one
+    // waits, a newer one replaces it), its own deadline, and what the view shows.
+    DepositRequests m_payments;
+    QTimer m_paymentExpiry;
+    QVariantMap m_payment;
     QElapsedTimer m_clock;
     // Deliveries taken and not handled yet: they are handled on the next turn of the event loop,
     // unless intents_module went away since they were taken (m_epoch moved).

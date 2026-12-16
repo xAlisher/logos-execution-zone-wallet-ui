@@ -145,6 +145,24 @@ class LEZWalletBackend
     // The person closed the dialog: answered cancelled.
     SLOT(void declineDepositRequest(QString request))
 
+    // A lez.transfers.request (a donation link, or an app asking the person to pay), {} when
+    // none: {id, state, fromLink, requester, kind, to, toHex, amount, label, reason}.
+    //   state: "waiting" (to be shown on Send once the wallet is open), "shown" (filled in on Send,
+    //     answered ok), "refused" (it didn't decode: answered bad_request; reason names the field:
+    //     "to", "amount", "label" or "params"; nothing else is set).
+    //   fromLink: a basecamp:// link clicked outside Basecamp (no app to name); else requester is
+    //     the asking app, as the host attests it.
+    //   kind: "public" (to: the Base58 account id, toHex: its 64 hex) or "private" (to: the
+    //     recipient's keys JSON). amount: display units, canonical, "" when none. label: the
+    //     requester's own words, "" when none: untrusted, shown as theirs.
+    // A newer request replaces it. Validated in src/payment_request.cpp; the contract is in README.
+    PROP(QVariantMap paymentRequest READONLY)
+    // The view filled `request` in on Send: "" when it was waiting (it is answered ok
+    // {status: shown} now), "replaced" when it isn't the one waiting any more.
+    SLOT(QString presentPaymentRequest(QString request))
+    // The person dismissed it, or sent it: gone (answered cancelled if it was still waiting).
+    SLOT(void dismissPaymentRequest(QString request))
+
     // Asks from the person's click: blockchain.bridge with this public account as the recipient
     // (L1 -> LEZ; `label`, the account's name, is shown there instead of its id),
     // blockchain.receive_address for a Logos Blockchain public key (LEZ -> L1), and

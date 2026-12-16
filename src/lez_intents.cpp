@@ -8,6 +8,7 @@
 
 #include "logos_sdk.h"
 #include "deposit_target.h"
+#include "payment_request.h"
 
 // The only path: the view neither asks nor answers on Basecamp's QML intent path.
 
@@ -15,6 +16,9 @@ namespace {
 const QString kIntentsModule = QStringLiteral("intents_module");
 // Provided (metadata.json `provides`).
 const QString kChooseDepositIntent = QStringLiteral("lez.choose_deposit_account");
+const QString kPaymentIntent = QStringLiteral("lez.transfers.request");
+// The requester Basecamp submits a clicked basecamp:// link under (never an app).
+const QString kLinkRequester = QStringLiteral("logos_link");
 // Asked (metadata.json `uses`).
 const QString kBridgeIntent = QStringLiteral("blockchain.bridge");
 const QString kReceiveAddressIntent = QStringLiteral("blockchain.receive_address");
@@ -58,6 +62,15 @@ LezIntents::LezIntents(QObject* parent) : QObject(parent) {
         if (dropped)
             release();
     });
+    m_paymentExpiry.setSingleShot(true);
+    m_paymentExpiry.setTimerType(Qt::PreciseTimer);
+    connect(&m_paymentExpiry, &QTimer::timeout, this, [this] {
+        if (!m_payments.expire(now()))
+            return;
+        qInfo().noquote() << "lez_wallet_ui:" << kPaymentIntent << "dropped: intents_module gave up on it";
+        setPayment({});
+        release();
+    });
     m_reread.setInterval(kAskRereadMs);
     connect(&m_reread, &QTimer::timeout, this, [this] { rereadAsks(); });
 }
@@ -78,9 +91,9 @@ void LezIntents::attach(LogosModules* modules) {
 
 // ---- lez.choose_deposit_account ----------------------------------------------------------------
 
-QString LezIntents::deliver(const QString& dispatch, const QString& intent, const QString& /*paramsJson*/,
+QString LezIntents::deliver(const QString& dispatch, const QString& intent, const QString& paramsJson,
                             const QString& requester) {
-    if (intent != kChooseDepositIntent || !m_modules)
+    if ((intent != kChooseDepositIntent && intent != kPaymentIntent) || !m_modules)
         return QStringLiteral("{\"ok\":false}");
     // The close is done: the host may tear the backend down before an answer goes out, so it is
     // refused instead of taken.
@@ -101,14 +114,18 @@ QString LezIntents::deliver(const QString& dispatch, const QString& intent, cons
     m_arriving.insert(dispatch);
     const QString app = appOf(requester);
     const std::uint64_t epoch = m_epoch;
-    QTimer::singleShot(0, this, [this, dispatch, app, epoch] {
+    QTimer::singleShot(0, this, [this, dispatch, app, epoch, intent, paramsJson] {
         if (!m_arriving.remove(dispatch))
             return;
         // intents_module went away since: nobody waits for the answer.
         if (epoch != m_epoch) {
-            qInfo().noquote() << "lez_wallet_ui:" << kChooseDepositIntent << "for" << app
+            qInfo().noquote() << "lez_wallet_ui:" << intent << "for" << app
                               << "dropped: intents_module went away";
             release();
+            return;
+        }
+        if (intent == kPaymentIntent) {
+            takePayment(dispatch, app, paramsJson);
             return;
         }
         qInfo().noquote() << "lez_wallet_ui:" << kChooseDepositIntent << "for" << app << "waits for the person";
@@ -143,10 +160,78 @@ void LezIntents::refuseDeposit(const QString& request, const QString& error, con
     answerDeposits(m_deposits.refuse(request.toStdString(), error.toStdString(), why.toStdString()));
 }
 
-QString LezIntents::presentPayment(const QString&) { return QStringLiteral("replaced"); }
-void LezIntents::dismissPayment(const QString&) {}
+// ---- lez.transfers.request ----------------------------------------------------------------------
 
-// Sends each answer, then shows what waits, and when intents_module gives up on it.
+// Decoded before anything is shown: one that doesn't decode is refused whole, never half filled
+// in. Either way the newest request is the one shown, so one waiting before it is answered
+// cancelled.
+void LezIntents::takePayment(const QString& dispatch, const QString& app, const QString& paramsJson) {
+    payment_request::Request r;
+    const QString wrong = payment_request::decode(paramsJson, &r);
+    const bool fromLink = app == kLinkRequester;
+    QVariantMap shown{{QStringLiteral("id"), dispatch},
+                      {QStringLiteral("fromLink"), fromLink},
+                      {QStringLiteral("requester"), fromLink ? QString() : app}};
+    if (!wrong.isEmpty()) {
+        // The reason names the field, in our words; the link's own text goes nowhere.
+        qInfo().noquote() << "lez_wallet_ui:" << kPaymentIntent << "for" << app << "refused: bad" << wrong;
+        answerPayments(m_payments.closeAll("a newer request came"));
+        respond(dispatch, false, {}, QStringLiteral("bad_request"));
+        shown.insert(QStringLiteral("state"), QStringLiteral("refused"));
+        shown.insert(QStringLiteral("reason"), wrong);
+        setPayment(shown);
+        return;
+    }
+    qInfo().noquote() << "lez_wallet_ui:" << kPaymentIntent << "for" << app << "waits for the person";
+    answerPayments(m_payments.take(dispatch.toStdString(), app.toStdString(), now()));
+    shown.insert(QStringLiteral("state"), QStringLiteral("waiting"));
+    shown.insert(QStringLiteral("kind"), r.kind);
+    shown.insert(QStringLiteral("to"), r.to);
+    shown.insert(QStringLiteral("toHex"), r.toHex);
+    shown.insert(QStringLiteral("amount"), r.amount);
+    shown.insert(QStringLiteral("label"), r.label);
+    setPayment(shown);
+}
+
+QString LezIntents::presentPayment(const QString& request) {
+    if (m_unloading || request.isEmpty() || request.toStdString() != m_payments.shown())
+        return QStringLiteral("replaced");
+    m_payments.answer(request.toStdString());
+    qInfo().noquote() << "lez_wallet_ui:" << kPaymentIntent << "shown on Send";
+    respond(request, true, QJsonObject{{QStringLiteral("status"), QStringLiteral("shown")}}, {});
+    QVariantMap shown = m_payment;
+    shown.insert(QStringLiteral("state"), QStringLiteral("shown"));
+    setPayment(shown);
+    return QString();
+}
+
+void LezIntents::dismissPayment(const QString& request) {
+    if (request.isEmpty() || m_payment.value(QStringLiteral("id")).toString() != request)
+        return;
+    answerPayments(m_payments.decline(request.toStdString()));
+    setPayment({});
+}
+
+void LezIntents::answerPayments(const DepositRequests::Answers& answers) {
+    for (const auto& a : answers) {
+        qInfo().noquote() << "lez_wallet_ui:" << kPaymentIntent << "answered"
+                          << QString::fromStdString(a.error) << "(" + QString::fromStdString(a.why) + ")";
+        respond(QString::fromStdString(a.dispatch), false, {}, QString::fromStdString(a.error));
+    }
+}
+
+void LezIntents::setPayment(const QVariantMap& payment) {
+    m_payment = payment;
+    emit paymentRequestChanged(m_payment);
+    const qint64 due = m_payments.deadline();
+    if (due == 0 || m_unloading) {
+        m_paymentExpiry.stop();
+        return;
+    }
+    m_paymentExpiry.start(int(qMax<qint64>(0, due - now())));
+}
+
+// Sends each answer, then shows what waits// Sends each answer, then shows what waits, and when intents_module gives up on it.
 void LezIntents::answerDeposits(const DepositRequests::Answers& answers) {
     for (const auto& a : answers) {
         qInfo().noquote() << "lez_wallet_ui:" << kChooseDepositIntent << "answered"
@@ -261,6 +346,12 @@ void LezIntents::restarted(bool gone) {
     showDepositRequest();
     for (std::size_t i = 0; i < dropped; ++i)
         release();
+    // A payment request still waiting likewise; one already shown or refused stays on screen.
+    const std::size_t droppedPayments = m_payments.forget();
+    if (droppedPayments > 0)
+        setPayment({});
+    for (std::size_t i = 0; i < droppedPayments; ++i)
+        release();
     // Taken and not handled yet: those from before the loss are dropped on their turn (m_epoch).
     // Asked: none of it settles now. Gone for good, nor does an ask whose request() reply is still
     // to come. Started over, that ask may have gone to the new one, and a reply from the old one
@@ -297,6 +388,10 @@ LogosShutdown LezIntents::close() {
     for (const DepositRequests::Answer& a : m_deposits.closeAll("the app closed"))
         respond(QString::fromStdString(a.dispatch), false, {}, QStringLiteral("cancelled"));
     showDepositRequest();
+    m_paymentExpiry.stop();
+    for (const DepositRequests::Answer& a : m_payments.closeAll("the app closed"))
+        respond(QString::fromStdString(a.dispatch), false, {}, QStringLiteral("cancelled"));
+    setPayment({});
     for (auto it = m_asks.begin(); it != m_asks.end(); ++it) {
         // A reply still to come, replaced or not, is waited for and withdraws what intents_module
         // took (requested()); an open request is withdrawn now.
