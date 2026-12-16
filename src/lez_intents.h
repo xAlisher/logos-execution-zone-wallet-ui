@@ -47,6 +47,10 @@ public:
     // `request` is answered `error` (`why` for the log), if it is the one waiting.
     void refuseDeposit(const QString& request, const QString& error, const QString& why);
 
+    // lez.transfers.request (stub: not implemented yet).
+    QString presentPayment(const QString& request);
+    void dismissPayment(const QString& request);
+
     // Asks from the person's click. A newer ask of the same intent withdraws the older one. An
     // empty bridge target is "no_target" at once.
     void askBridge(const QJsonObject& target);
@@ -68,6 +72,7 @@ public:
 signals:
     // The deposit request waiting for the person, "" when none, and the asking app.
     void depositRequestChanged(const QString& request, const QString& requester);
+    void paymentRequestChanged(const QVariantMap& request);
     // An ask ended; outcomes() has it.
     void asked(const QString& intent, const QString& outcome, const QString& dataJson);
     // The close is done.

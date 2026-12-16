@@ -143,6 +143,9 @@ void LezIntents::refuseDeposit(const QString& request, const QString& error, con
     answerDeposits(m_deposits.refuse(request.toStdString(), error.toStdString(), why.toStdString()));
 }
 
+QString LezIntents::presentPayment(const QString&) { return QStringLiteral("replaced"); }
+void LezIntents::dismissPayment(const QString&) {}
+
 // Sends each answer, then shows what waits, and when intents_module gives up on it.
 void LezIntents::answerDeposits(const DepositRequests::Answers& answers) {
     for (const auto& a : answers) {

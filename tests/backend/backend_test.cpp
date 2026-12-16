@@ -13,6 +13,16 @@ const QString kRefused = QStringLiteral("{\"ok\":false}");
 const QString kChoose = QStringLiteral("lez.choose_deposit_account");
 const QString kHex = QStringLiteral("ab").repeated(32);
 
+const QString kPay = QStringLiteral("lez.transfers.request");
+// 32 bytes of 0xab, and 0x00 + 31 bytes of 0x11 (a leading zero byte is a leading '1').
+const QString kB58 = QStringLiteral("CZ8YUVdk7znjrUmnb5n7kgySk9yRAsQDYmyCxzfSky9t");
+const QString kB58Zero = QStringLiteral("1G6ShajrrdiRnD4mW22j8T5kXyKSvwXaC64S9VGSzFA");
+QString payParams(const QJsonObject &o) { return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)); }
+QString keysJson(int npkHex = 64, int vpkHex = 2368) {
+    return payParams(QJsonObject{{"nullifier_public_key", QStringLiteral("1").repeated(npkHex)},
+                                 {"viewing_public_key", QStringLiteral("2").repeated(vpkHex)}});
+}
+
 QJsonObject target() {
     return QJsonObject{{"account_id", "CZ8YUVdk7znjrUmnb5n7kgySk9yRAsQDYmyCxzfSky9t"},
                        {"account_id_hex", kHex},
@@ -28,6 +38,7 @@ class BackendTest : public QObject {
     LezIntents *in = nullptr;
     int closed = 0;
     QString request, requester;
+    QVariantMap payment;
     QList<QStringList> asks;  // intent, outcome, dataJson
 
     FakeIntents &intents() { return m->intents; }
@@ -46,6 +57,23 @@ class BackendTest : public QObject {
         QCOMPARE(in->deliver(dispatch, kChoose, "{}", from), kTaken);
         QTRY_COMPARE_WITH_TIMEOUT(request, dispatch, 5000);
     }
+    // A lez.transfers.request with `params` from a link, answered bad_request and nothing waiting.
+    void refused(const QString &dispatch, const QString &params, const QString &reason) {
+        QCOMPARE(in->deliver(dispatch, kPay, params, "logos_link"), kTaken);
+        QTRY_COMPARE_WITH_TIMEOUT(answers(dispatch), 1, 5000);
+        QVERIFY(!answer(dispatch).ok);
+        QCOMPARE(answer(dispatch).error, QStringLiteral("bad_request"));
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("refused"));
+        QCOMPARE(payment.value("reason").toString(), reason);
+        QVERIFY(payment.value("to").toString().isEmpty());
+        QVERIFY(payment.value("amount").toString().isEmpty());
+    }
+    // A lez.transfers.request waiting for the person.
+    void payWaiting(const QString &dispatch, const QJsonObject &params, const QString &from = QStringLiteral("logos_link")) {
+        QCOMPARE(in->deliver(dispatch, kPay, payParams(params), from), kTaken);
+        QTRY_COMPARE_WITH_TIMEOUT(payment.value("id").toString(), dispatch, 5000);
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("waiting"));
+    }
     QStringList lastAsk() const { return asks.isEmpty() ? QStringList() : asks.last(); }
 
 private slots:
@@ -60,6 +88,8 @@ private slots:
             request = r;
             requester = who;
         });
+        payment.clear();
+        connect(in, &LezIntents::paymentRequestChanged, this, [this](const QVariantMap &p) { payment = p; });
         connect(in, &LezIntents::asked, this, [this](const QString &i, const QString &o, const QString &d) {
             asks << QStringList{i, o, d};
         });
@@ -176,6 +206,146 @@ private slots:
         QTest::qWait(2500);
         QCOMPARE(answers("d2"), 1);
         QCOMPARE(answers("d1"), 2);
+    }
+
+    // ---- lez.transfers.request ----
+
+    // A public recipient from a link waits for the person, decoded: nothing is answered until it
+    // is shown, and then only that it was shown.
+    void aPaymentRequestWaitsThenIsAnsweredShown() {
+        payWaiting("p1", {{"to", kB58}, {"amount", "5"}, {"label", "Donate to Logos EcoDev"}});
+        QCOMPARE(payment.value("fromLink").toBool(), true);
+        QCOMPARE(payment.value("kind").toString(), QStringLiteral("public"));
+        QCOMPARE(payment.value("to").toString(), kB58);
+        QCOMPARE(payment.value("toHex").toString(), kHex);
+        QCOMPARE(payment.value("amount").toString(), QStringLiteral("5"));
+        QCOMPARE(payment.value("label").toString(), QStringLiteral("Donate to Logos EcoDev"));
+        QTest::qWait(100);
+        QCOMPARE(answers("p1"), 0);
+        QCOMPARE(in->presentPayment("p1"), QString());
+        QTRY_COMPARE_WITH_TIMEOUT(answers("p1"), 1, 5000);
+        QVERIFY(answer("p1").ok);
+        QCOMPARE(parse(answer("p1").dataJson), QJsonObject({{"status", "shown"}}));
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("shown"));
+        // Shown once: a second present answers nothing more.
+        QCOMPARE(in->presentPayment("p1"), QStringLiteral("replaced"));
+        QTest::qWait(100);
+        QCOMPARE(answers("p1"), 1);
+        // The person dismisses it, or sent it: it is gone.
+        in->dismissPayment("p1");
+        QVERIFY(payment.isEmpty());
+        QCOMPARE(answers("p1"), 1);
+    }
+
+    // The amount and the label are optional; an app's request names the app, not a link.
+    void aRecipientAloneFromAnAppIsTaken() {
+        payWaiting("p1", {{"to", kB58Zero}}, "fundraiser_backend");
+        QCOMPARE(payment.value("fromLink").toBool(), false);
+        QCOMPARE(payment.value("requester").toString(), QStringLiteral("fundraiser"));
+        QCOMPARE(payment.value("toHex").toString(), QStringLiteral("00") + QStringLiteral("11").repeated(31));
+        QVERIFY(payment.value("amount").toString().isEmpty());
+        QVERIFY(payment.value("label").toString().isEmpty());
+    }
+
+    // A private recipient's keys, as Copy keys gives them, are taken as private.
+    void privateKeysAreTaken() {
+        payWaiting("p1", {{"to", keysJson()}, {"amount", "0.000000001"}});
+        QCOMPARE(payment.value("kind").toString(), QStringLiteral("private"));
+        QCOMPARE(parse(payment.value("to").toString()).keys(),
+                 QStringList({"nullifier_public_key", "viewing_public_key"}));
+        QCOMPARE(payment.value("amount").toString(), QStringLiteral("0.000000001"));
+    }
+
+    // Every recipient that isn't exactly what Send pays is refused, with nothing filled in.
+    void aBadRecipientIsRefused() {
+        refused("b1", payParams({{"amount", "1"}}), "to");
+        refused("b2", payParams({{"to", 5}}), "to");
+        refused("b3", payParams({{"to", ""}}), "to");
+        refused("b4", payParams({{"to", QStringLiteral("3cpvoZKJ28f1CDBboEmfEXMVVMcSQzBhTEMtecGWQ6v")}}), "to");  // 31 bytes
+        refused("b5", payParams({{"to", QStringLiteral("szpHvMPBKt4t9PagDS68oqS8dUc1gZTUPFV5p9Wgh4rF4")}}), "to");  // 33 bytes
+        refused("b6", payParams({{"to", QStringLiteral("1") + kB58}}), "to");   // an extra leading zero byte
+        refused("b7", payParams({{"to", kB58 + QStringLiteral(" ")}}), "to");
+        refused("b8", payParams({{"to", QString(kB58).replace(0, 1, "0")}}), "to");  // 0 isn't Base58
+        refused("b9", payParams({{"to", kHex}}), "to");                          // hex, not Base58
+        refused("b10", payParams({{"to", keysJson(62)}}), "to");
+        refused("b11", payParams({{"to", keysJson(64, 2366)}}), "to");
+        refused("b12", payParams({{"to", QStringLiteral("{\"nullifier_public_key\":\"0x") + QStringLiteral("1").repeated(62) + "\"}"}}), "to");
+        QJsonObject extra = parse(keysJson());
+        extra.insert("account_id", kHex);
+        refused("b13", payParams({{"to", payParams(extra)}}), "to");
+        refused("b14", payParams({{"to", QString(keysJson()).replace("\"1111", "\"zz11")}}), "to");
+        refused("b15", payParams({{"to", QStringLiteral("{not json")}}), "to");
+    }
+
+    void aBadAmountIsRefused() {
+        int n = 0;
+        for (const QJsonValue &bad : {QJsonValue(5), QJsonValue("0"), QJsonValue("0.0"), QJsonValue("-1"),
+                                      QJsonValue("1,5"), QJsonValue("1."), QJsonValue(".5"), QJsonValue("1e3"),
+                                      QJsonValue("0.0000000001"), QJsonValue(" 1"),
+                                      QJsonValue(QStringLiteral("9").repeated(40))})
+            refused("a" + QString::number(++n), payParams({{"to", kB58}, {"amount", bad}}), "amount");
+    }
+
+    void aBadLabelIsRefused() {
+        int n = 0;
+        for (const QJsonValue &bad : {QJsonValue(1), QJsonValue(""), QJsonValue("   "), QJsonValue("two\nlines"),
+                                      QJsonValue(QStringLiteral("x").repeated(65)),
+                                      QJsonValue(QStringLiteral("pay ‮evil")),     // right-to-left override
+                                      QJsonValue(QStringLiteral("zero​width"))})
+            refused("l" + QString::number(++n), payParams({{"to", kB58}, {"label", bad}}), "label");
+    }
+
+    // A key this version doesn't know is refused, not ignored: the caller may mean a sender.
+    void anUnknownParamIsRefused() {
+        refused("u1", payParams({{"to", kB58}, {"from", kB58}}), "params");
+        refused("u2", QStringLiteral("[1]"), "params");
+        refused("u3", QStringLiteral("not json"), "params");
+    }
+
+    // A newer request replaces the one waiting, which is answered cancelled.
+    void aNewerPaymentRequestReplacesTheOlder() {
+        payWaiting("p1", {{"to", kB58}});
+        payWaiting("p2", {{"to", kB58Zero}});
+        QTRY_COMPARE_WITH_TIMEOUT(answers("p1"), 1, 5000);
+        QCOMPARE(answer("p1").error, QStringLiteral("cancelled"));
+        QCOMPARE(in->presentPayment("p1"), QStringLiteral("replaced"));
+        QCOMPARE(payment.value("to").toString(), kB58Zero);
+        QCOMPARE(answers("p2"), 0);
+    }
+
+    // Dismissed before it was shown: answered cancelled, and gone.
+    void aDismissedPaymentRequestIsAnsweredCancelled() {
+        payWaiting("p1", {{"to", kB58}});
+        in->dismissPayment("other");
+        QTest::qWait(50);
+        QCOMPARE(answers("p1"), 0);
+        in->dismissPayment("p1");
+        QTRY_COMPARE_WITH_TIMEOUT(answers("p1"), 1, 5000);
+        QCOMPARE(answer("p1").error, QStringLiteral("cancelled"));
+        QVERIFY(payment.isEmpty());
+    }
+
+    // The app closes: the payment request waiting is answered cancelled, and the close waits.
+    void theCloseCancelsThePaymentRequest() {
+        payWaiting("p1", {{"to", kB58}});
+        intents().replies = {FakeIntents::Hold};
+        QCOMPARE(int(in->close()), int(LogosShutdown::Asynchronous));
+        QCOMPARE(answers("p1"), 1);
+        QCOMPARE(answer("p1").error, QStringLiteral("cancelled"));
+        QVERIFY(payment.isEmpty());
+        intents().release();
+        QTRY_COMPARE_WITH_TIMEOUT(closed, 1, 5000);
+    }
+
+    // A deposit request and a payment request wait side by side, each answered on its own.
+    void depositAndPaymentRequestsAreSeparate() {
+        waiting("d1");
+        payWaiting("p1", {{"to", kB58}});
+        QCOMPARE(request, QStringLiteral("d1"));
+        in->declineDeposit("d1");
+        QTRY_COMPARE_WITH_TIMEOUT(answers("d1"), 1, 5000);
+        QCOMPARE(payment.value("id").toString(), QStringLiteral("p1"));
+        QCOMPARE(answers("p1"), 0);
     }
 
     // ---- the close ----
