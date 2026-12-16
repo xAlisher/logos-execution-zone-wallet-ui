@@ -124,6 +124,29 @@ the older is answered `cancelled`. A requester gets back:
 - `cancelled` when the person closes the dialog, a newer request replaces it, or the app
   closes. A request intents_module gives up on (after 10 minutes) is dropped unanswered.
 
+**Provides `lez.transfers.request`** (a payment or donation link). A `basecamp://` link
+or another app asks the person to pay; the app opens Send with the recipient and amount
+filled in, and the person checks them, picks the account to pay from and presses Send.
+Nothing is sent by the request. It is reachable from links (`"web": true`):
+
+    basecamp://intent/lez.transfers.request?p=<base64url of {"to": ..., "amount": ..., "label": ...}>
+
+- `to` (string, required): a public account id in Base58 (what Receive shows), or a
+  private recipient's keys JSON as *Copy keys* gives it;
+- `amount` (string, optional): in TestToken, a decimal with `.` and at most 9 decimals;
+- `label` (string, optional): a short note, shown as the requester's words, never as an
+  identity.
+
+The backend decodes it exactly (`src/payment_request.cpp`): Base58 of exactly 32 bytes
+written canonically, or keys of exactly 32 + 1184 bytes in hex; an amount over zero that
+fits u128; a label of 1 to 64 characters with no control or format characters; no other
+keys. Anything else is answered `bad_request`, nothing is filled in, and the app says which
+part was wrong. A good one waits until the wallet is open (the unlock screen says so), then
+fills Send under a banner naming where it came from (a link, or the app Basecamp names) and
+is answered `ok` with `{status: "shown"}`. One at a time: a newer one replaces it, the older
+answered `cancelled`; dismissed before it is shown, or the app closing, also answers
+`cancelled`. A request still waiting when intents_module gives up (10 minutes) is dropped.
+
 **Asks**, each from the person's click:
 
 - `blockchain.bridge` (Bridge → L1 → LEZ): the same object as above, as params, with the

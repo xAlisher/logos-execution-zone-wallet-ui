@@ -63,6 +63,8 @@ Item {
     property string explorerConfigText: ""
     property string explorerDefaultConfig: ""
     property var explorerSettingsReply: ({})
+    // A payment request shown on Send (see TransferTypesPanel.paymentRequest), {} for none.
+    property var paymentRequest: ({})
 
     // --- outputs ---
     signal createPublicAccountRequested
@@ -93,6 +95,8 @@ Item {
     signal depositChannelSaveRequested(string channelIdHex)
     // A dry run of a send, for the Send form's fee: answer with feeEstimated(ticket, result).
     signal feeEstimateRequested(int ticket, string slotName, var slotArgs, string feeParamsJson)
+    // The person dismissed the payment request on Send, or sent it.
+    signal paymentRequestDismissed(string id)
 
     function feeEstimated(ticket, result) {
         sendPanel.feeEstimated(ticket, result);
@@ -176,6 +180,8 @@ Item {
                     transferPending: root.transferPending
                     transferProving: root.transferProving
                     estimatesFees: root.estimatesFees
+                    paymentRequest: root.paymentRequest
+                    onPaymentRequestDismissed: id => root.paymentRequestDismissed(id)
                     onFeeEstimateRequested: (ticket, slotName, slotArgs, feeParamsJson) => root.feeEstimateRequested(ticket, slotName, slotArgs, feeParamsJson)
                     lastSendSucceeded: root.resultOrigin.indexOf("send:") === 0 && !root.transferResultIsError && root.transferResult.length > 0
                     onTransferPublicRequested: (fromId, toAddress, amount) => root.transferPublicRequested(fromId, toAddress, amount)

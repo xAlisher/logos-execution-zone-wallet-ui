@@ -11,6 +11,7 @@ import "views"
 import "popups"
 import "explorer"
 import "explorer/ExplorerStatus.js" as ExplorerStatus
+import "Units.js" as Units
 
 Rectangle {
     id: root
@@ -136,7 +137,7 @@ Rectangle {
         // The app itself is on screen: the wallet is open and its recovery phrase, if it was
         // just made, has been acknowledged. Until then the way in stays full screen.
         readonly property bool appShown: currentComponent === mainView
-        onAppShownChanged: depositPrompt.sync()
+        onAppShownChanged: { depositPrompt.sync(); paymentPrompt.sync() }
 
         function updateStack(walletOpen) {
             const target = !isStartupResolved ? loadingView
@@ -154,13 +155,16 @@ Rectangle {
 
         property string noticeMessage: ""
         property int noticeSeverity: LogosNotice.Error
-        function showNotice(severity, message) {
+        // 0 keeps it up until it is replaced or closed (a payment request waiting for the unlock).
+        property int noticeDuration: 8000
+        function showNotice(severity, message, sticky) {
             if (!message || message.length === 0) {
                 noticeMessage = ""
                 bottomNotice.shown = false
                 return
             }
             noticeSeverity = severity
+            noticeDuration = sticky === true ? 0 : 8000
             noticeMessage = message
             bottomNotice.show()
         }
@@ -170,6 +174,7 @@ Rectangle {
     // the view is connected: show what the backend holds once it is ready.
     onReadyChanged: {
         depositPrompt.sync()
+        paymentPrompt.sync()
         if (!ready) return
         asks.attach(root.backend.askOutcomes)
         d.updateStack(d.isWalletOpen)
@@ -236,6 +241,9 @@ Rectangle {
         property var args: []
         // Whether the real send generates a proof, which takes a while.
         property bool proves: false
+        // A send is in flight: a payment request waits until it ends.
+        property bool busy: false
+        onBusyChanged: paymentPrompt.sync()
 
         function begin(view, slotName, slotArgs, generatesProof) {
             if (!root.backend) return
@@ -249,6 +257,7 @@ Rectangle {
         function send(feeParamsJson) {
             // Pending for every send, so the button is off and the page says so until the
             // result: a public send makes no proof but still takes a few seconds.
+            busy = true
             dashboard.transferPending = true
             dashboard.transferProving = proves
             root.walletProving = proves
@@ -261,6 +270,7 @@ Rectangle {
             root.walletProving = false
             dashboard.transferPending = false
             ffiErrors.applyTransferResult(dashboard, raw)
+            busy = false
         }
     }
 
@@ -540,7 +550,74 @@ Rectangle {
     // A request waiting for the wallet to open is shown once it is.
     Connections {
         target: d
-        function onIsWalletOpenChanged() { depositPrompt.sync() }
+        function onIsWalletOpenChanged() { depositPrompt.sync(); paymentPrompt.sync() }
+    }
+
+    // A link, or another app, asks the person to pay (lez.transfers.request). The backend decodes
+    // and holds it (paymentRequest: one at a time, a newer one replaces it); once the wallet is
+    // open and no send is running, it is filled in on Send for the person to check and send, and
+    // the backend answers that it was shown. One that didn't decode is refused there, and a notice
+    // says which part was wrong, in our words. Nothing here sends.
+    QtObject {
+        id: paymentPrompt
+
+        objectName: "paymentPrompt"
+
+        readonly property var request: root.backend && root.backend.paymentRequest ? root.backend.paymentRequest : ({})
+        // What Send shows: only a request the backend answered as shown.
+        readonly property var shown: request.state === "shown" ? request : ({})
+        // The request the backend is asked to show; requests already told about.
+        property string presenting: ""
+        property string toldRefused: ""
+        property string toldWaiting: ""
+
+        onRequestChanged: sync()
+
+        function refusal(req) {
+            const what = req.reason === "to" ? qsTr("the recipient isn't a LEZ account this app can pay.")
+                       : req.reason === "amount" ? qsTr("the amount isn't a valid %1 amount.").arg(Units.SYMBOL)
+                       : req.reason === "label" ? qsTr("its note has characters this app doesn't show.")
+                       : qsTr("it asks for something this version of the app doesn't support.")
+            return req.fromLink ? qsTr("A payment link couldn't be opened: %1").arg(what)
+                                : qsTr("%1's payment request couldn't be opened: %2").arg(req.requester || qsTr("An app")).arg(what)
+        }
+
+        readonly property string waitingText: qsTr("A payment request is waiting. Open your wallet to review it.")
+
+        function sync() {
+            const req = request
+            const id = req.id || ""
+            // The waiting notice stays up only while a request waits for the wallet.
+            if ((req.state !== "waiting" || d.appShown) && d.noticeMessage === waitingText)
+                d.showNotice(LogosNotice.Info, "")
+            if (id.length === 0 || !root.ready)
+                return
+            if (req.state === "refused") {
+                if (toldRefused === id) return
+                toldRefused = id
+                d.showNotice(LogosNotice.Warning, refusal(req))
+                root.backend.dismissPaymentRequest(id)
+                return
+            }
+            if (req.state !== "waiting")
+                return
+            if (!d.appShown) {
+                if (toldWaiting === id) return
+                toldWaiting = id
+                d.showNotice(LogosNotice.Info, waitingText, true)
+                return
+            }
+            if (sendFlow.busy || presenting === id)
+                return
+            presenting = id
+            root.currentTab = "send"
+            logos.watch(root.backend.presentPaymentRequest(id),
+                function (why) { if (presenting === id) presenting = "" },
+                function (err) {
+                    if (presenting === id) presenting = ""
+                    console.warn("presentPaymentRequest failed:", err)
+                })
+        }
     }
 
     ReceiveDepositDialog {
@@ -612,7 +689,7 @@ Rectangle {
         z: 10
         severity: d.noticeSeverity
         message: d.noticeMessage
-        duration: 8000
+        duration: d.noticeDuration
         onDismissed: d.noticeMessage = ""
     }
 
@@ -1115,6 +1192,8 @@ Rectangle {
             AppView {
                 id: appView
                 estimatesFees: true
+                paymentRequest: paymentPrompt.shown
+                onPaymentRequestDismissed: (id) => { if (root.backend) root.backend.dismissPaymentRequest(id) }
                 onFeeEstimateRequested: (ticket, slotName, slotArgs, feeParamsJson) =>
                     estimator.run(slotName, slotArgs, feeParamsJson,
                                   function (result) { appView.feeEstimated(ticket, result) })

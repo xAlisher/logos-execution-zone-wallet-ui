@@ -39,6 +39,11 @@ Item {
     readonly property string feeParams: d.feeParamsJson()
     // Which form is open, so a result shows only under the transfer type that sent it.
     readonly property string formKey: "send:" + transferTypeBar.currentIndex
+    // A payment request to fill in (the backend's paymentRequest once it is shown), {} for none:
+    // {id, fromLink, requester, kind, to, amount, label}. It only suggests: the recipient and the
+    // amount are filled in, the person picks From and presses Send. Untrusted: `label` is shown
+    // as plain text, as the requester's words.
+    property var paymentRequest: ({})
 
     // --- Public API: signals out (match backend: transfer_public, transfer_private, transfer_private_owned, transfer_shielded, transfer_shielded_owned, transfer_deshielded) ---
     signal transferPublicRequested(string fromAccountId, string toAddress, string amount)
@@ -50,6 +55,8 @@ Item {
     // A dry run of a send, for its fee: answer with feeEstimated(ticket, result), result being
     // { ok, report, error, code, detail }.
     signal feeEstimateRequested(int ticket, string slotName, var slotArgs, string feeParamsJson)
+    // The person dismissed the payment request, or sent it.
+    signal paymentRequestDismissed(string id)
 
     // The answer to feeEstimateRequested(ticket, …). Every request gets one; the form drops the
     // ones it no longer needs.
@@ -73,8 +80,58 @@ Item {
         })
     }
 
+    // A new payment request fills the form in; one that goes (dismissed, sent, replaced by a
+    // refused one) takes what it filled in with it.
+    onPaymentRequestChanged: {
+        const req = root.paymentRequest || {}
+        if (req.id && req.id !== d.requestId)
+            d.applyRequest(req)
+        else if (!req.id && d.requestId.length > 0)
+            d.dropRequest()
+    }
+
     QtObject {
         id: d
+        // The payment request filled in: its id, recipient and amount as filled in, and whether its
+        // recipient is private keys. "" when none.
+        property string requestId: ""
+        property string requestTo: ""
+        property string requestAmount: ""
+        property bool requestPrivate: false
+        // True while the form is being filled in from the request, so it isn't read as an edit.
+        property bool applying: false
+        // The form holds the request's recipient: the banner says where it came from.
+        readonly property bool requestShown: requestId.length > 0 && ownTo.length === 0 && typed === requestTo
+
+        function applyRequest(req) {
+            d.applying = true
+            d.requestId = req.id
+            d.requestTo = req.to || ""
+            d.requestPrivate = req.kind === "private"
+            d.requestAmount = (req.amount || "").replace(".", Qt.locale().decimalPoint)
+            // A private recipient opens on Shielded (a public balance pays it), a public one on
+            // Public; either can switch to the other type that pays the same kind of recipient.
+            transferTypeBar.currentIndex = d.requestPrivate ? 2 : 0
+            d.ownTo = ""
+            toField.text = d.requestTo
+            amountField.text = d.requestAmount
+            d.applying = false
+        }
+        // Back after the type changed: the recipient again, when the new type pays its kind.
+        function refillRequest() {
+            if (d.requestId.length > 0 && d.toPrivate === d.requestPrivate)
+                toField.text = d.requestTo
+        }
+        function dropRequest() {
+            d.applying = true
+            if (d.ownTo.length === 0 && d.typed === d.requestTo) toField.text = ""
+            if (amountField.text === d.requestAmount) amountField.text = ""
+            d.requestId = ""
+            d.requestTo = ""
+            d.requestAmount = ""
+            d.applying = false
+        }
+
         // Estimates asked for and not answered yet: ticket → what to do with the answer.
         property int lastTicket: 0
         property var pendingEstimates: ({})
@@ -272,7 +329,13 @@ Item {
     // The recipient kind changes with the type, and a picked account may now be the sender.
     Connections {
         target: transferTypeBar
-        function onCurrentIndexChanged() { d.clearTo() }
+        function onCurrentIndexChanged() {
+            const was = d.applying
+            d.applying = true
+            d.clearTo()
+            d.refillRequest()
+            d.applying = was
+        }
     }
     Connections {
         target: fromCombo
@@ -307,6 +370,8 @@ Item {
     function finishSend() {
         d.awaitingResult = false
         if (root.lastSendSucceeded) amountField.text = ""
+        // The payment request is paid: it goes, with the recipient it filled in.
+        if (root.lastSendSucceeded && d.requestShown) root.paymentRequestDismissed(d.requestId)
     }
 
     // quiet: a refresh of a fee already shown (the timer, the refresh button): the numbers
@@ -418,6 +483,48 @@ Item {
         anchors.right: parent.right
         anchors.top: parent.top
         spacing: Theme.spacing.large
+
+        // Where a payment request came from, above what it filled in. The words are ours; the
+        // requester's note follows as plain text, marked as theirs.
+        ColumnLayout {
+            objectName: "lezPaymentRequest"
+            Layout.fillWidth: true
+            visible: d.requestShown
+            spacing: Theme.spacing.small
+
+            LogosNotice {
+                objectName: "lezPaymentRequestNotice"
+                Layout.fillWidth: true
+                shown: d.requestShown
+                severity: LogosNotice.Info
+                title: root.paymentRequest.fromLink
+                       ? qsTr("Payment request from a link")
+                       : qsTr("Payment request from %1").arg(root.paymentRequest.requester || qsTr("an app"))
+                message: qsTr("It only suggests who to pay and how much. Check the recipient and the amount, "
+                              + "and pick the account to pay from: nothing is sent until you press Send.")
+                actions: [
+                    LogosButton {
+                        objectName: "lezPaymentRequestDismiss"
+                        text: qsTr("Dismiss")
+                        enabled: !root.transferPending
+                        onClicked: root.paymentRequestDismissed(d.requestId)
+                    }
+                ]
+            }
+
+            LogosText {
+                objectName: "lezPaymentRequestLabel"
+                Layout.fillWidth: true
+                visible: (root.paymentRequest.label || "").length > 0
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                text: (root.paymentRequest.fromLink ? qsTr("Note from the link, written by whoever made it:")
+                                                    : qsTr("Note from %1:").arg(root.paymentRequest.requester || qsTr("the app")))
+                      + " \u201C" + (root.paymentRequest.label || "") + "\u201D"
+                color: Theme.palette.textSecondary
+                font.pixelSize: Theme.typography.secondaryText
+            }
+        }
 
         // Transfer type toggle — pill-shaped, so this secondary row reads as a
         // level below the underlined section bar above it.
