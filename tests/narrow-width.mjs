@@ -11,7 +11,7 @@ const { test, run } = await import(resolve(root, "test-framework/framework.mjs")
 
 // What the app gets in a 390 px window beside Basecamp's sidebar.
 const PHONE = 290;
-const DIALOGS = ["setLabelDialog", "receiveDepositDialog", "nodeOfflineDialog"];
+const DIALOGS = ["setLabelDialog", "receiveDepositDialog", "nodeOfflineDialog", "paymentRequestDialog"];
 const hex = (c) => c.repeat(64);
 // Base58 "WWWWWW" + 33 × "2" + "WWWW": the widest an account's shortened address and name get.
 const WIDE_ACCOUNT = "078f358a100d571101a2626e40b85741932dab258d8961b8ab475df04830e4bb";
@@ -88,6 +88,8 @@ async function setDialogsUp(app) {
   await view(app, `(function () {
     setLabelDialog.accountId = "${"ab".repeat(32)}"; setLabelDialog.isPublic = true
     receiveDepositDialog.requesterName = "blockchain_ui"
+    paymentRequestDialog.request = { id: "narrow", state: "shown", replaced: true, fromLink: true, kind: "public",
+        to: "CZ8YUVdk7znjrUmnb5n7kgySk9yRAsQDYmyCxzfSky9t", amount: "123456789.123456789", label: "${"W".repeat(64)}" }
     return true })()`);
 }
 

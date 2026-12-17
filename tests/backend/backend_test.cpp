@@ -210,10 +210,11 @@ private slots:
 
     // ---- lez.transfers.request ----
 
-    // A public recipient from a link waits for the person, decoded: nothing is answered until it
-    // is shown, and then only that it was shown.
+    // A public recipient from a link waits for the person, decoded: nothing is answered until the
+    // Payment request dialog shows it, and then only that it was shown.
     void aPaymentRequestWaitsThenIsAnsweredShown() {
         payWaiting("p1", {{"to", kB58}, {"amount", "5"}, {"label", "Donate to Logos EcoDev"}});
+        QCOMPARE(payment.value("replaced").toBool(), false);
         QCOMPARE(payment.value("fromLink").toBool(), true);
         QCOMPARE(payment.value("kind").toString(), QStringLiteral("public"));
         QCOMPARE(payment.value("to").toString(), kB58);
@@ -235,6 +236,85 @@ private slots:
         in->dismissPayment("p1");
         QVERIFY(payment.isEmpty());
         QCOMPARE(answers("p1"), 1);
+    }
+
+    // Nothing is filled in without the person's click: Prepare payment on the dialog that shows
+    // the request makes it "prepared", with what it asks unchanged. A request not shown yet, or
+    // another one, isn't prepared. Prepared or dismissed, it is answered nothing more.
+    void prepareFillsInOnlyTheRequestShown() {
+        payWaiting("p1", {{"to", kB58}, {"amount", "5"}, {"label", "Donate"}});
+        in->preparePayment("p1");
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("waiting"));
+        QCOMPARE(in->presentPayment("p1"), QString());
+        in->preparePayment("other");
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("shown"));
+        in->preparePayment("p1");
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("prepared"));
+        QCOMPARE(payment.value("id").toString(), QStringLiteral("p1"));
+        QCOMPARE(payment.value("to").toString(), kB58);
+        QCOMPARE(payment.value("amount").toString(), QStringLiteral("5"));
+        QCOMPARE(payment.value("label").toString(), QStringLiteral("Donate"));
+        // Prepared twice, or shown again: no change, no answer.
+        in->preparePayment("p1");
+        QCOMPARE(in->presentPayment("p1"), QStringLiteral("replaced"));
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("prepared"));
+        in->dismissPayment("p1");
+        QVERIFY(payment.isEmpty());
+        QTest::qWait(100);
+        QCOMPARE(answers("p1"), 1);
+        QVERIFY(answer("p1").ok);
+    }
+
+    // Dismissed on the dialog: it was answered shown when the dialog opened, so the requester hears
+    // nothing more (a second answer would be a contract breach), and nothing is filled in.
+    void aDismissedDialogAnswersNothingMore() {
+        payWaiting("p1", {{"to", kB58}});
+        QCOMPARE(in->presentPayment("p1"), QString());
+        in->dismissPayment("p1");
+        QVERIFY(payment.isEmpty());
+        QTest::qWait(100);
+        QCOMPARE(answers("p1"), 1);
+        QVERIFY(answer("p1").ok);
+        in->preparePayment("p1");
+        QVERIFY(payment.isEmpty());
+    }
+
+    // A newer request takes the place of one the dialog shows, or one prepared: the older was
+    // already answered shown, so it hears nothing more; the newer says it replaced one.
+    void aNewerRequestReplacesOneOnScreen() {
+        payWaiting("p1", {{"to", kB58}, {"amount", "5"}});
+        QCOMPARE(in->presentPayment("p1"), QString());
+        payWaiting("p2", {{"to", kB58Zero}, {"amount", "7"}});
+        QCOMPARE(payment.value("replaced").toBool(), true);
+        QCOMPARE(payment.value("to").toString(), kB58Zero);
+        in->preparePayment("p1");
+        QCOMPARE(payment.value("id").toString(), QStringLiteral("p2"));
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("waiting"));
+        QCOMPARE(in->presentPayment("p2"), QString());
+        in->preparePayment("p2");
+        payWaiting("p3", {{"to", kB58}});
+        QCOMPARE(payment.value("replaced").toBool(), true);
+        QTest::qWait(100);
+        QCOMPARE(answers("p1"), 1);
+        QVERIFY(answer("p1").ok);
+        QCOMPARE(answers("p2"), 1);
+        QVERIFY(answer("p2").ok);
+        // Once dismissed, the next one replaced nothing.
+        in->dismissPayment("p3");
+        payWaiting("p4", {{"to", kB58}});
+        QCOMPARE(payment.value("replaced").toBool(), false);
+    }
+
+    // A request that doesn't decode takes the place of one on screen too: never left showing an
+    // older request the person might take for the link they just clicked.
+    void aRefusedRequestReplacesOneOnScreen() {
+        payWaiting("p1", {{"to", kB58}});
+        QCOMPARE(in->presentPayment("p1"), QString());
+        refused("b1", payParams({{"to", kHex}}), "to");
+        in->preparePayment("p1");
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("refused"));
+        QCOMPARE(answers("p1"), 1);
+        QVERIFY(answer("p1").ok);
     }
 
     // The amount and the label are optional; an app's request names the app, not a link.
@@ -310,10 +390,11 @@ private slots:
         QCOMPARE(answer("p1").error, QStringLiteral("cancelled"));
         QCOMPARE(in->presentPayment("p1"), QStringLiteral("replaced"));
         QCOMPARE(payment.value("to").toString(), kB58Zero);
+        QCOMPARE(payment.value("replaced").toBool(), true);
         QCOMPARE(answers("p2"), 0);
     }
 
-    // Dismissed before it was shown: answered cancelled, and gone.
+    // Dismissed before the dialog showed it (a send was running): answered cancelled, and gone.
     void aDismissedPaymentRequestIsAnsweredCancelled() {
         payWaiting("p1", {{"to", kB58}});
         in->dismissPayment("other");

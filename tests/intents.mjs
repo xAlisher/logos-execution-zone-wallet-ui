@@ -103,6 +103,56 @@ async function receiveAddressAnswer(app, after) {
 const answersSoFar = async (app) =>
   (JSON.parse(await wallet(app, "JSON.stringify(root.receiveAddressAnswer)") || "null") || { n: 0 }).n;
 
+
+// ---- lez.transfers.request: the Payment request dialog ----
+
+const PAY = "lez.transfers.request";
+// 32 bytes of 0xab in Base58, a recipient's keys (as Copy keys gives them), and their JSON.
+const B58 = "CZ8YUVdk7znjrUmnb5n7kgySk9yRAsQDYmyCxzfSky9t";
+const NPK = "ab".repeat(32), VPK = "cd".repeat(1184);
+const KEYS = JSON.stringify({ nullifier_public_key: NPK, viewing_public_key: VPK });
+const WAITING_FOR_WALLET = "The payment request fills in Send once your wallet is open.";
+
+// The probe asks the LEZ app to be paid with `params`; the chooser offers the LEZ app.
+async function askToPay(app, params) {
+  await probe(app, `backend.ask("${PAY}", ${JSON.stringify(JSON.stringify(params))})`);
+  await choose(app, PAY, APP);
+}
+// The Payment request dialog, open on request `id`'s fields, once it is.
+async function payDialog(app) {
+  let s = {};
+  await app.waitFor(async () => {
+    s = JSON.parse(await wallet(app, `JSON.stringify({ opened: paymentRequestDialog.opened,
+        id: paymentRequestDialog.request.id || "", state: root.backend.paymentRequest.state || "" })`));
+    if (!s.opened || s.state !== "shown") throw new Error(JSON.stringify(s));
+  }, { timeout: 20000, interval: 250, description: "the Payment request dialog" });
+  return s.id;
+}
+// What the dialog shows, item by item: its text, or "" when hidden.
+async function payShown(app) {
+  const out = {};
+  for (const [k, name] of [["title", null], ["from", "lezPayReqFrom"], ["replaced", "lezPayReqReplaced"],
+                           ["to", "lezPayReqTo"], ["kind", "lezPayReqKind"], ["keys", "lezPayReqKeys"],
+                           ["keysFull", "lezPayReqKeysFull"], ["amount", "lezPayReqAmount"],
+                           ["note", "lezPayReqNote"], ["nothingSent", "lezPayReqNothingSent"],
+                           ["walletFirst", "lezPayReqWalletFirst"], ["prepare", "lezPayReqPrepare"],
+                           ["dismiss", "lezPayReqDismiss"]]) {
+    out[k] = name === null ? await wallet(app, "paymentRequestDialog.title")
+                           : await named(app, name, "visible ? String(text) : ''");
+  }
+  return out;
+}
+async function dialogClosed(app) {
+  await app.waitFor(async () => {
+    if (await wallet(app, "paymentRequestDialog.visible") !== false) throw new Error("still open");
+  }, { timeout: 10000, interval: 250, description: "the dialog to close" });
+}
+// Send's form: its type, To, Amount, and whether it says it was filled in from a request.
+async function sendForm(app) {
+  return JSON.parse(await named(app, "lezSendTo", `JSON.stringify({ type: transferTypeBar.currentIndex,
+      to: toField.text, amount: amountField.text, banner: d.requestShown })`));
+}
+
 test("intents: the LEZ app and the probe are up", async (app) => {
   await app.waitFor(async () => {
     if (await wallet(app, "root.ready && root.backend.isStartupResolved") !== true) throw new Error("the LEZ app");
@@ -200,6 +250,25 @@ test("intents: basecamp.apps.launch goes to Basecamp from the backend", async (a
   }, { timeout: 20000, interval: 500, description: "Basecamp to answer basecamp.apps.launch" });
 });
 
+// No wallet yet (the same as one still locked): the details need no wallet, so the dialog shows at
+// once and the request is answered shown, which frees Basecamp for the next link (F-136).
+// Prepare payment waits for the wallet; nothing is filled in until it is open.
+test("intents: lez.transfers.request with no wallet yet: the dialog shows, Prepare payment waits for the wallet", async (app) => {
+  await askToPay(app, { to: B58, amount: "5", label: "Donate to Logos EcoDev" });
+  await payDialog(app);
+  const { outcome, data } = await probeAnswer(app);
+  expectEqual(outcome, "ok", "answered before the wallet is open");
+  expectEqual(data.status, "shown", "the answer");
+  const s = await payShown(app);
+  expectEqual(s.to, B58, "the recipient, in full");
+  if (!/set up your wallet first/.test(s.walletFirst)) throw new Error(`the wallet-first line: "${s.walletFirst}"`);
+  await named(app, "lezPayReqPrepare", "clicked()");
+  await dialogClosed(app);
+  expectEqual(await wallet(app, "root.backend.paymentRequest.state"), "prepared", "the request");
+  expectEqual(await wallet(app, "d.appShown"), false, "the app, before the wallet");
+  expectEqual(await wallet(app, "d.noticeMessage"), WAITING_FOR_WALLET, "the notice");
+});
+
 // lez_core makes it offline; the sequencer (localhost) needn't answer. It opens once made.
 // A request that comes before the wallet is open waits for it. The view shows it as soon as the
 // wallet reads as open, as after an unlock, so by then the network and its deposit channel are
@@ -255,6 +324,29 @@ test("intents: a new wallet, with a public account", async (app) => {
   await app.waitFor(async () => {
     if (await wallet(app, "root.backend.depositChannelId") !== "") throw new Error("a channel is set");
   }, { timeout: 10000, interval: 250, description: "no channel for Local" });
+});
+
+// The request prepared before the wallet existed fills Send in once the app shows: To and Amount,
+// Public for a public recipient, From left to the person; the form says where they came from.
+test("intents: a payment prepared before the wallet was open fills Send once it is", async (app) => {
+  await app.waitFor(async () => {
+    if (await wallet(app, "root.currentTab") !== "send") throw new Error("not on Send");
+    const f = await sendForm(app);
+    if (f.to !== B58) throw new Error(JSON.stringify(f));
+  }, { timeout: 20000, interval: 250, description: "Send, filled in" });
+  const f = await sendForm(app);
+  expectEqual(f.type, 0, "Public");
+  expectEqual(f.amount, "5", "the amount");
+  expectEqual(f.banner, true, "the filled-in notice");
+  expectEqual(await named(app, "lezPaymentRequestNotice", "title"), "Filled in from a payment request", "its words");
+  if ((await wallet(app, "d.noticeMessage")) === WAITING_FOR_WALLET) throw new Error("the wallet notice stayed up");
+  // Dismiss there clears what the request filled in, and the request goes.
+  await named(app, "lezPaymentRequestDismiss", "clicked()");
+  await app.waitFor(async () => {
+    const g = await sendForm(app);
+    if (g.to !== "" || g.amount !== "" || g.banner) throw new Error(JSON.stringify(g));
+  }, { timeout: 5000, interval: 250, description: "the form cleared" });
+  expectEqual(await wallet(app, "JSON.stringify(root.backend.paymentRequest)"), "{}", "the request");
 });
 
 // The first public account's id (hex), from Send's From list.
@@ -361,6 +453,138 @@ test("intents: blockchain.bridge carries this wallet's public account, its name,
     const note = await wallet(app, "bridgeIn.note");
     if (!/Opened in the Blockchain app/.test(note)) throw new Error(note);
   }, { timeout: 20000, interval: 250, description: "the opened note" });
+});
+
+test("intents: lez.transfers.request shows every detail in the dialog; Dismiss fills in nothing", async (app) => {
+  await wallet(app, `root.currentTab = "balance"`);
+  await askToPay(app, { to: B58, amount: "5", label: "Donate to Logos EcoDev" });
+  await payDialog(app);
+  expectEqual((await probeAnswer(app)).outcome, "ok", "the probe's outcome");
+  const s = await payShown(app);
+  expectEqual(s.title, "Payment request", "the title");
+  expectEqual(s.from, `From ${PROBE}`, "where it came from, as Basecamp names the app");
+  expectEqual(s.replaced, "", "no replaced notice");
+  expectEqual(s.to, B58, "the recipient, in full");
+  expectEqual(s.kind, "Public account", "its kind");
+  expectEqual(s.keys, "", "no keys");
+  expectEqual(s.amount, "5 TestToken", "the amount");
+  expectEqual(s.note, "\u201CDonate to Logos EcoDev\u201D", "the note, quoted");
+  expectEqual(s.nothingSent, "Nothing is sent until you press Send on the next screen.", "the promise");
+  expectEqual(s.walletFirst, "", "no wallet-first line with the wallet open");
+  expectEqual(s.prepare, "Prepare payment", "the primary button");
+  expectEqual(s.dismiss, "Dismiss", "the other");
+  expectEqual(await named(app, "lezPayReqTo", "wrapMode === TextEdit.WrapAnywhere"), true, "the id wraps");
+  await named(app, "lezPayReqDismiss", "clicked()");
+  await dialogClosed(app);
+  expectEqual(await wallet(app, "JSON.stringify(root.backend.paymentRequest)"), "{}", "the request");
+  expectEqual(await wallet(app, "root.currentTab"), "balance", "the tab, unchanged");
+  const f = await sendForm(app);
+  expectEqual(f.to, "", "To");
+  expectEqual(f.amount, "", "Amount");
+  // Answered once, when the dialog showed it: nothing more after the dismiss.
+  expectEqual(await probe(app, "backend.outcome"), "ok", "the probe's outcome after Dismiss");
+});
+
+test("intents: a private recipient's keys show shortened, in full on request; Prepare payment opens Shielded", async (app) => {
+  await askToPay(app, { to: KEYS, amount: "1" });
+  await payDialog(app);
+  let s = await payShown(app);
+  expectEqual(s.kind, "Private account", "its kind");
+  expectEqual(s.to, "", "no Base58 line");
+  if (!s.keys.includes("abababab") || !s.keys.includes("\u2026") || s.keys.length > 120)
+    throw new Error(`the shortened keys: "${s.keys}"`);
+  expectEqual(s.keysFull, "", "the full keys, until asked for");
+  await named(app, "lezPayReqShowKeys", "clicked()");
+  s = await payShown(app);
+  if (!s.keysFull.includes(NPK) || !s.keysFull.includes(VPK)) throw new Error("the full keys aren't shown in full");
+  await named(app, "lezPayReqPrepare", "clicked()");
+  await dialogClosed(app);
+  await app.waitFor(async () => {
+    const f = await sendForm(app);
+    if (f.to !== KEYS) throw new Error(JSON.stringify(f).slice(0, 200));
+  }, { timeout: 10000, interval: 250, description: "Send, filled in" });
+  const f = await sendForm(app);
+  expectEqual(await wallet(app, "root.currentTab"), "send", "the tab");
+  expectEqual(f.type, 2, "Shielded");
+  expectEqual(f.amount, "1", "the amount");
+  await named(app, "lezPaymentRequestDismiss", "clicked()");
+});
+
+test("intents: a request without an amount says you'll enter it, and leaves Amount empty", async (app) => {
+  await askToPay(app, { to: B58 });
+  await payDialog(app);
+  const s = await payShown(app);
+  expectEqual(s.amount, "Not set, you'll enter it", "the amount");
+  expectEqual(s.note, "", "no note");
+  await named(app, "lezPayReqPrepare", "clicked()");
+  await dialogClosed(app);
+  await app.waitFor(async () => {
+    const f = await sendForm(app);
+    if (f.to !== B58 || f.type !== 0) throw new Error(JSON.stringify(f));
+  }, { timeout: 10000, interval: 250, description: "Send, filled in" });
+  expectEqual((await sendForm(app)).amount, "", "Amount");
+  await named(app, "lezPaymentRequestDismiss", "clicked()");
+});
+
+test("intents: a note with markup is shown as text, never rendered", async (app) => {
+  const label = "<b>URGENT</b> <a href='x'>pay</a>";
+  await askToPay(app, { to: B58, amount: "2", label });
+  await payDialog(app);
+  expectEqual((await payShown(app)).note, `\u201C${label}\u201D`, "the note, as written");
+  expectEqual(await named(app, "lezPayReqNote", "textFormat === Text.PlainText"), true, "plain text");
+  await named(app, "lezPayReqDismiss", "clicked()");
+  await dialogClosed(app);
+});
+
+// A newer request takes the place of the one on screen: the dialog stays, with the newer one's
+// details and a line saying so. The older was answered shown already; the newer is, now.
+test("intents: a newer request replaces the one in the dialog, which says so", async (app) => {
+  await askToPay(app, { to: B58, amount: "5" });
+  const first = await payDialog(app);
+  expectEqual((await probeAnswer(app)).outcome, "ok", "the first, answered");
+  await askToPay(app, { to: B58, amount: "7", label: "Replacement request" });
+  await app.waitFor(async () => {
+    const id = await payDialog(app);
+    if (id === first) throw new Error("still the first");
+  }, { timeout: 20000, interval: 250, description: "the newer request in the dialog" });
+  const s = await payShown(app);
+  expectEqual(s.replaced, "A newer request replaced the previous one.", "the replaced line");
+  expectEqual(s.amount, "7 TestToken", "the newer amount");
+  expectEqual((await probeAnswer(app)).outcome, "ok", "the newer, answered");
+  await named(app, "lezPayReqDismiss", "clicked()");
+  await dialogClosed(app);
+});
+
+// One that doesn't decode never shows the dialog: answered bad_request, and a notice names the part.
+test("intents: a request that doesn't decode shows no dialog, and a notice says which part", async (app) => {
+  await askToPay(app, { to: "3cpvoZKJ28f1CDBboEmfEXMVVMcSQzBhTEMtecGWQ6v", amount: "5" });  // 31 bytes
+  expectEqual((await probeAnswer(app)).outcome, "error: bad_request", "the probe's outcome");
+  await new Promise((r) => setTimeout(r, 500));
+  expectEqual(await wallet(app, "paymentRequestDialog.visible"), false, "the dialog");
+  const notice = await wallet(app, "d.noticeMessage");
+  if (!/payment request couldn't be opened: the recipient/.test(notice)) throw new Error(`the notice: "${notice}"`);
+  expectEqual((await sendForm(app)).to, "", "To");
+});
+
+// A send running: the dialog doesn't cover it; the request waits, unanswered, and shows once the
+// send has ended.
+test("intents: a request that comes during a send waits for the send to end", async (app) => {
+  await wallet(app, "sendFlow.busy = true");
+  try {
+    await askToPay(app, { to: B58, amount: "3" });
+    await app.waitFor(async () => {
+      if (await wallet(app, "root.backend.paymentRequest.state || ''") !== "waiting") throw new Error("not taken");
+    }, { timeout: 20000, interval: 250, description: "the request, waiting" });
+    await new Promise((r) => setTimeout(r, 1000));
+    expectEqual(await wallet(app, "paymentRequestDialog.visible"), false, "the dialog during the send");
+    expectEqual(await probe(app, "backend.outcome"), "waiting", "the probe, during the send");
+  } finally {
+    await wallet(app, "sendFlow.busy = false");
+  }
+  await payDialog(app);
+  expectEqual((await probeAnswer(app)).outcome, "ok", "answered once shown");
+  await named(app, "lezPayReqDismiss", "clicked()");
+  await dialogClosed(app);
 });
 
 run();

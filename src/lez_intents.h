@@ -53,6 +53,7 @@ public:
     // and returns "", or "replaced" when `request` isn't the one waiting. dismissPayment() ends
     // it: answered cancelled if it was still waiting, else just gone.
     QString presentPayment(const QString& request);
+    void preparePayment(const QString& /*request*/) {}
     void dismissPayment(const QString& request);
     // What the view shows, as LEZWalletBackend.rep's paymentRequest; {} when none.
     QVariantMap payment() const { return m_payment; }
