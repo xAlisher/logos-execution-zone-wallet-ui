@@ -237,10 +237,11 @@ LogosDialog {
             variant: LogosButton.Variant.Primary
             text: root.prepareText
             onClicked: {
+                // Answered before the close: the close's own re-sync then knows it is settled.
                 const id = root.request.id || "";
                 d.prepared = true;
-                root.close();
                 root.prepareRequested(id);
+                root.close();
             }
         }
     ]
