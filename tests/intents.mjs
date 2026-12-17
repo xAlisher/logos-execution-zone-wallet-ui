@@ -147,6 +147,17 @@ async function dialogClosed(app) {
     if (await wallet(app, "paymentRequestDialog.visible") !== false) throw new Error("still open");
   }, { timeout: 10000, interval: 250, description: "the dialog to close" });
 }
+// After Prepare payment: the dialog stays closed and the request stays prepared. The dialog's own
+// close used to run ahead of the backend's state, reopen it, and close it again as a Dismiss,
+// which dropped the request (seen headless, 2026-12-17).
+async function preparedStays(app) {
+  await dialogClosed(app);
+  await new Promise((r) => setTimeout(r, 1500));
+  const s = JSON.parse(await wallet(app, `JSON.stringify({ visible: paymentRequestDialog.visible,
+      state: root.backend.paymentRequest.state || "" })`));
+  expectEqual(s.visible, false, "the dialog after Prepare payment");
+  expectEqual(s.state, "prepared", "the request after Prepare payment");
+}
 // Send's form: its type, To, Amount, and whether it says it was filled in from a request.
 async function sendForm(app) {
   return JSON.parse(await named(app, "lezSendTo", `JSON.stringify({ type: transferTypeBar.currentIndex,
@@ -263,8 +274,7 @@ test("intents: lez.transfers.request with no wallet yet: the dialog shows, Prepa
   expectEqual(s.to, B58, "the recipient, in full");
   if (!/set up your wallet first/.test(s.walletFirst)) throw new Error(`the wallet-first line: "${s.walletFirst}"`);
   await named(app, "lezPayReqPrepare", "clicked()");
-  await dialogClosed(app);
-  expectEqual(await wallet(app, "root.backend.paymentRequest.state"), "prepared", "the request");
+  await preparedStays(app);
   expectEqual(await wallet(app, "d.appShown"), false, "the app, before the wallet");
   expectEqual(await wallet(app, "d.noticeMessage"), WAITING_FOR_WALLET, "the notice");
 });

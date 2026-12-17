@@ -39,10 +39,9 @@ Item {
     readonly property string feeParams: d.feeParamsJson()
     // Which form is open, so a result shows only under the transfer type that sent it.
     readonly property string formKey: "send:" + transferTypeBar.currentIndex
-    // A payment request to fill in (the backend's paymentRequest once it is shown), {} for none:
-    // {id, fromLink, requester, kind, to, amount, label}. It only suggests: the recipient and the
-    // amount are filled in, the person picks From and presses Send. Untrusted: `label` is shown
-    // as plain text, as the requester's words.
+    // A payment request to fill in (the backend's paymentRequest once the person pressed Prepare
+    // payment), {} for none: {id, kind, to, amount}. It only suggests: the recipient and the
+    // amount are filled in, the person picks From and presses Send.
     property var paymentRequest: ({})
 
     // --- Public API: signals out (match backend: transfer_public, transfer_private, transfer_private_owned, transfer_shielded, transfer_shielded_owned, transfer_deshielded) ---
@@ -484,46 +483,22 @@ Item {
         anchors.top: parent.top
         spacing: Theme.spacing.large
 
-        // Where a payment request came from, above what it filled in. The words are ours; the
-        // requester's note follows as plain text, marked as theirs.
-        ColumnLayout {
-            objectName: "lezPaymentRequest"
+        // Says which values a payment request filled in (the person pressed Prepare payment on its
+        // dialog, which showed where it came from and its note); Dismiss clears them.
+        LogosNotice {
+            objectName: "lezPaymentRequestNotice"
             Layout.fillWidth: true
-            visible: d.requestShown
-            spacing: Theme.spacing.small
-
-            LogosNotice {
-                objectName: "lezPaymentRequestNotice"
-                Layout.fillWidth: true
-                shown: d.requestShown
-                severity: LogosNotice.Info
-                title: root.paymentRequest.fromLink
-                       ? qsTr("Payment request from a link")
-                       : qsTr("Payment request from %1").arg(root.paymentRequest.requester || qsTr("an app"))
-                message: qsTr("It only suggests who to pay and how much. Check the recipient and the amount, "
-                              + "and pick the account to pay from: nothing is sent until you press Send.")
-                actions: [
-                    LogosButton {
-                        objectName: "lezPaymentRequestDismiss"
-                        text: qsTr("Dismiss")
-                        enabled: !root.transferPending
-                        onClicked: root.paymentRequestDismissed(d.requestId)
-                    }
-                ]
-            }
-
-            LogosText {
-                objectName: "lezPaymentRequestLabel"
-                Layout.fillWidth: true
-                visible: (root.paymentRequest.label || "").length > 0
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                text: (root.paymentRequest.fromLink ? qsTr("Note from the link, written by whoever made it:")
-                                                    : qsTr("Note from %1:").arg(root.paymentRequest.requester || qsTr("the app")))
-                      + " \u201C" + (root.paymentRequest.label || "") + "\u201D"
-                color: Theme.palette.textSecondary
-                font.pixelSize: Theme.typography.secondaryText
-            }
+            shown: d.requestShown
+            severity: LogosNotice.Info
+            title: qsTr("Filled in from a payment request")
+            actions: [
+                LogosButton {
+                    objectName: "lezPaymentRequestDismiss"
+                    text: qsTr("Dismiss")
+                    enabled: !root.transferPending
+                    onClicked: root.paymentRequestDismissed(d.requestId)
+                }
+            ]
         }
 
         // Transfer type toggle — pill-shaped, so this secondary row reads as a

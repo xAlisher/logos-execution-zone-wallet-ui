@@ -49,11 +49,13 @@ public:
 
     // lez.transfers.request: a link or an app asks the person to pay (src/payment_request.h
     // decodes it; one that doesn't decode is answered bad_request and shown as refused). It waits
-    // until the view shows it filled in on Send: presentPayment() answers it ok {status: shown}
-    // and returns "", or "replaced" when `request` isn't the one waiting. dismissPayment() ends
-    // it: answered cancelled if it was still waiting, else just gone.
+    // until the view's Payment request dialog shows it: presentPayment() answers it ok
+    // {status: shown} and returns "", or "replaced" when `request` isn't the one waiting.
+    // preparePayment() is the person's Prepare payment on the dialog: the request shown becomes
+    // "prepared", for Send to be filled in. dismissPayment() ends it: answered cancelled if it was
+    // still waiting, else just gone. A newer request takes the place of any of these.
     QString presentPayment(const QString& request);
-    void preparePayment(const QString& /*request*/) {}
+    void preparePayment(const QString& request);
     void dismissPayment(const QString& request);
     // What the view shows, as LEZWalletBackend.rep's paymentRequest; {} when none.
     QVariantMap payment() const { return m_payment; }

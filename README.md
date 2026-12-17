@@ -125,9 +125,11 @@ the older is answered `cancelled`. A requester gets back:
   closes. A request intents_module gives up on (after 10 minutes) is dropped unanswered.
 
 **Provides `lez.transfers.request`** (a payment or donation link). A `basecamp://` link
-or another app asks the person to pay; the app opens Send with the recipient and amount
-filled in, and the person checks them, picks the account to pay from and presses Send.
-Nothing is sent by the request. It is reachable from links (`"web": true`):
+or another app asks the person to pay; the app shows a **Payment request** dialog with
+where it came from and every detail, and the person picks **Prepare payment** (Send is
+filled in with the recipient and amount; they pick the account to pay from and press Send)
+or **Dismiss** (nothing is filled in). Nothing is sent by the request. It is reachable
+from links (`"web": true`):
 
     basecamp://intent/lez.transfers.request?p=<base64url of {"to": ..., "amount": ..., "label": ...}>
 
@@ -140,12 +142,14 @@ Nothing is sent by the request. It is reachable from links (`"web": true`):
 The backend decodes it exactly (`src/payment_request.cpp`): Base58 of exactly 32 bytes
 written canonically, or keys of exactly 32 + 1184 bytes in hex; an amount over zero that
 fits u128; a label of 1 to 64 characters with no control or format characters; no other
-keys. Anything else is answered `bad_request`, nothing is filled in, and the app says which
-part was wrong. A good one waits until the wallet is open (the unlock screen says so), then
-fills Send under a banner naming where it came from (a link, or the app Basecamp names) and
-is answered `ok` with `{status: "shown"}`. One at a time: a newer one replaces it, the older
-answered `cancelled`; dismissed before it is shown, or the app closing, also answers
-`cancelled`. A request still waiting when intents_module gives up (10 minutes) is dropped.
+keys. Anything else is answered `bad_request`, no dialog shows, nothing is filled in, and
+the app says which part was wrong. A good one shows in the dialog at once, wallet open or
+locked (the details need no wallet), and is answered `ok` with `{status: "shown"}` then;
+Prepare payment goes through the unlock (or the wallet's setup) to the filled-in Send. A
+request that comes during a send waits until the send ends. One at a time: a newer one
+replaces it (the dialog says so); one replaced or the app closing while it still waits is
+answered `cancelled`. Dismiss after the dialog showed it sends no second answer. A request
+still waiting when intents_module gives up (10 minutes) is dropped.
 
 **Asks**, each from the person's click:
 

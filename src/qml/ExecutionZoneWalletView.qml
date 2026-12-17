@@ -241,7 +241,7 @@ Rectangle {
         property var args: []
         // Whether the real send generates a proof, which takes a while.
         property bool proves: false
-        // A send is in flight: a payment request waits until it ends.
+        // A send is in flight: a payment request's dialog waits until it ends.
         property bool busy: false
         onBusyChanged: paymentPrompt.sync()
 
@@ -554,22 +554,29 @@ Rectangle {
     }
 
     // A link, or another app, asks the person to pay (lez.transfers.request). The backend decodes
-    // and holds it (paymentRequest: one at a time, a newer one replaces it); once the wallet is
-    // open and no send is running, it is filled in on Send for the person to check and send, and
-    // the backend answers that it was shown. One that didn't decode is refused there, and a notice
-    // says which part was wrong, in our words. Nothing here sends.
+    // and holds it (paymentRequest: one at a time, a newer one replaces it). A request that
+    // decodes shows in the Payment request dialog at once, wallet open or not (its details need
+    // none), unless a send is running: then it waits for the send to end, so the dialog never
+    // covers a send or its result. The backend answers that it was shown. Prepare payment there
+    // fills Send in, once the wallet is open (through the unlock or the setup); Dismiss fills in
+    // nothing. One that didn't decode shows no dialog: a notice says which part was wrong, in our
+    // words. Nothing here sends.
     QtObject {
         id: paymentPrompt
 
         objectName: "paymentPrompt"
 
         readonly property var request: root.backend && root.backend.paymentRequest ? root.backend.paymentRequest : ({})
-        // What Send shows: only a request the backend answered as shown.
-        readonly property var shown: request.state === "shown" ? request : ({})
-        // The request the backend is asked to show; requests already told about.
+        // What Send is filled in with: a request the person prepared.
+        readonly property var prepared: request.state === "prepared" ? request : ({})
+        // The request the backend is asked to answer as shown; requests already acted on.
         property string presenting: ""
         property string toldRefused: ""
         property string toldWaiting: ""
+        property string filled: ""
+        // The request the person answered in the dialog (Prepare payment or Dismiss): its dialog
+        // closed, and isn't opened again while the backend's state catches up with the answer.
+        property string settled: ""
 
         onRequestChanged: sync()
 
@@ -582,14 +589,19 @@ Rectangle {
                                 : qsTr("%1's payment request couldn't be opened: %2").arg(req.requester || qsTr("An app")).arg(what)
         }
 
-        readonly property string waitingText: qsTr("A payment request is waiting. Open your wallet to review it.")
+        readonly property string waitingText: qsTr("The payment request fills in Send once your wallet is open.")
 
         function sync() {
             const req = request
             const id = req.id || ""
-            // The waiting notice stays up only while a request waits for the wallet.
-            if ((req.state !== "waiting" || d.appShown) && d.noticeMessage === waitingText)
+            const onScreen = req.state === "waiting" || req.state === "shown"
+            // The wallet notice stays up only while a prepared request waits for the wallet.
+            if ((req.state !== "prepared" || d.appShown) && d.noticeMessage === waitingText)
                 d.showNotice(LogosNotice.Info, "")
+            // A request that went (prepared, dismissed, refused, replaced by a refused one) takes
+            // the dialog with it. Its dismiss names a request the backend no longer holds: ignored.
+            if (!onScreen && paymentRequestDialog.visible)
+                paymentRequestDialog.close()
             if (id.length === 0 || !root.ready)
                 return
             if (req.state === "refused") {
@@ -599,7 +611,25 @@ Rectangle {
                 root.backend.dismissPaymentRequest(id)
                 return
             }
-            if (req.state !== "waiting")
+            if (onScreen) {
+                if (settled === id || (sendFlow.busy && !paymentRequestDialog.visible))
+                    return
+                // A newer request takes the place of the one in the dialog, which stays open.
+                paymentRequestDialog.request = req
+                if (!paymentRequestDialog.visible)
+                    paymentRequestDialog.open()
+                if (req.state !== "waiting" || presenting === id)
+                    return
+                presenting = id
+                logos.watch(root.backend.presentPaymentRequest(id),
+                    function (why) { if (presenting === id) presenting = "" },
+                    function (err) {
+                        if (presenting === id) presenting = ""
+                        console.warn("presentPaymentRequest failed:", err)
+                    })
+                return
+            }
+            if (req.state !== "prepared")
                 return
             if (!d.appShown) {
                 if (toldWaiting === id) return
@@ -607,17 +637,28 @@ Rectangle {
                 d.showNotice(LogosNotice.Info, waitingText, true)
                 return
             }
-            if (sendFlow.busy || presenting === id)
+            if (filled === id)
                 return
-            presenting = id
+            filled = id
             root.currentTab = "send"
-            logos.watch(root.backend.presentPaymentRequest(id),
-                function (why) { if (presenting === id) presenting = "" },
-                function (err) {
-                    if (presenting === id) presenting = ""
-                    console.warn("presentPaymentRequest failed:", err)
-                })
         }
+    }
+
+    PaymentRequestDialog {
+        id: paymentRequestDialog
+        walletOpen: d.appShown
+        walletLocked: d.needsPassword
+        onPrepareRequested: (id) => {
+            paymentPrompt.settled = id
+            if (root.backend) root.backend.preparePaymentRequest(id)
+        }
+        onDismissed: (id) => {
+            if (id.length === 0) return
+            paymentPrompt.settled = id
+            if (root.backend) root.backend.dismissPaymentRequest(id)
+        }
+        // A request that came while it closed.
+        onClosed: paymentPrompt.sync()
     }
 
     ReceiveDepositDialog {
@@ -1192,7 +1233,7 @@ Rectangle {
             AppView {
                 id: appView
                 estimatesFees: true
-                paymentRequest: paymentPrompt.shown
+                paymentRequest: paymentPrompt.prepared
                 onPaymentRequestDismissed: (id) => { if (root.backend) root.backend.dismissPaymentRequest(id) }
                 onFeeEstimateRequested: (ticket, slotName, slotArgs, feeParamsJson) =>
                     estimator.run(slotName, slotArgs, feeParamsJson,

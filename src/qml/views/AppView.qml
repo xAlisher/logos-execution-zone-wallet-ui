@@ -63,7 +63,7 @@ Item {
     property string explorerConfigText: ""
     property string explorerDefaultConfig: ""
     property var explorerSettingsReply: ({})
-    // A payment request shown on Send (see TransferTypesPanel.paymentRequest), {} for none.
+    // A payment request to fill Send in with (see TransferTypesPanel.paymentRequest), {} for none.
     property var paymentRequest: ({})
 
     // --- outputs ---

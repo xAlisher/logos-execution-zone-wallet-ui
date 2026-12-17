@@ -164,11 +164,15 @@ void LezIntents::refuseDeposit(const QString& request, const QString& error, con
 
 // Decoded before anything is shown: one that doesn't decode is refused whole, never half filled
 // in. Either way the newest request is the one shown, so one waiting before it is answered
-// cancelled.
+// cancelled, and one already answered (in the dialog, or prepared) is just replaced: the dialog
+// says so.
 void LezIntents::takePayment(const QString& dispatch, const QString& app, const QString& paramsJson) {
     payment_request::Request r;
     const QString wrong = payment_request::decode(paramsJson, &r);
     const bool fromLink = app == kLinkRequester;
+    const QString before = m_payment.value(QStringLiteral("state")).toString();
+    const bool replaced = before == QStringLiteral("waiting") || before == QStringLiteral("shown")
+                          || before == QStringLiteral("prepared");
     QVariantMap shown{{QStringLiteral("id"), dispatch},
                       {QStringLiteral("fromLink"), fromLink},
                       {QStringLiteral("requester"), fromLink ? QString() : app}};
@@ -185,6 +189,7 @@ void LezIntents::takePayment(const QString& dispatch, const QString& app, const 
     qInfo().noquote() << "lez_wallet_ui:" << kPaymentIntent << "for" << app << "waits for the person";
     answerPayments(m_payments.take(dispatch.toStdString(), app.toStdString(), now()));
     shown.insert(QStringLiteral("state"), QStringLiteral("waiting"));
+    shown.insert(QStringLiteral("replaced"), replaced);
     shown.insert(QStringLiteral("kind"), r.kind);
     shown.insert(QStringLiteral("to"), r.to);
     shown.insert(QStringLiteral("toHex"), r.toHex);
@@ -197,12 +202,22 @@ QString LezIntents::presentPayment(const QString& request) {
     if (m_unloading || request.isEmpty() || request.toStdString() != m_payments.shown())
         return QStringLiteral("replaced");
     m_payments.answer(request.toStdString());
-    qInfo().noquote() << "lez_wallet_ui:" << kPaymentIntent << "shown on Send";
+    qInfo().noquote() << "lez_wallet_ui:" << kPaymentIntent << "shown in the Payment request dialog";
     respond(request, true, QJsonObject{{QStringLiteral("status"), QStringLiteral("shown")}}, {});
     QVariantMap shown = m_payment;
     shown.insert(QStringLiteral("state"), QStringLiteral("shown"));
     setPayment(shown);
     return QString();
+}
+
+void LezIntents::preparePayment(const QString& request) {
+    if (request.isEmpty() || m_payment.value(QStringLiteral("id")).toString() != request
+        || m_payment.value(QStringLiteral("state")).toString() != QStringLiteral("shown"))
+        return;
+    qInfo().noquote() << "lez_wallet_ui:" << kPaymentIntent << "prepared: Send is filled in";
+    QVariantMap prepared = m_payment;
+    prepared.insert(QStringLiteral("state"), QStringLiteral("prepared"));
+    setPayment(prepared);
 }
 
 void LezIntents::dismissPayment(const QString& request) {
@@ -231,7 +246,7 @@ void LezIntents::setPayment(const QVariantMap& payment) {
     m_paymentExpiry.start(int(qMax<qint64>(0, due - now())));
 }
 
-// Sends each answer, then shows what waits// Sends each answer, then shows what waits, and when intents_module gives up on it.
+// Sends each answer, then shows what waits, and when intents_module gives up on it.
 void LezIntents::answerDeposits(const DepositRequests::Answers& answers) {
     for (const auto& a : answers) {
         qInfo().noquote() << "lez_wallet_ui:" << kChooseDepositIntent << "answered"

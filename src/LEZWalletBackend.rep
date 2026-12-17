@@ -146,10 +146,13 @@ class LEZWalletBackend
     SLOT(void declineDepositRequest(QString request))
 
     // A lez.transfers.request (a donation link, or an app asking the person to pay), {} when
-    // none: {id, state, fromLink, requester, kind, to, toHex, amount, label, reason}.
-    //   state: "waiting" (to be shown on Send once the wallet is open), "shown" (filled in on Send,
-    //     answered ok), "refused" (it didn't decode: answered bad_request; reason names the field:
-    //     "to", "amount", "label" or "params"; nothing else is set).
+    // none: {id, state, replaced, fromLink, requester, kind, to, toHex, amount, label, reason}.
+    //   state: "waiting" (for the Payment request dialog, which shows it once no send is running,
+    //     wallet open or not), "shown" (in the dialog, answered ok), "prepared" (the person pressed
+    //     Prepare payment: Send is filled in once the wallet is open), "refused" (it didn't decode:
+    //     answered bad_request; reason names the field: "to", "amount", "label" or "params";
+    //     nothing else is set).
+    //   replaced: it took the place of a request still waiting, shown or prepared.
     //   fromLink: a basecamp:// link clicked outside Basecamp (no app to name); else requester is
     //     the asking app, as the host attests it.
     //   kind: "public" (to: the Base58 account id, toHex: its 64 hex) or "private" (to: the
@@ -157,10 +160,14 @@ class LEZWalletBackend
     //     requester's own words, "" when none: untrusted, shown as theirs.
     // A newer request replaces it. Validated in src/payment_request.cpp; the contract is in README.
     PROP(QVariantMap paymentRequest READONLY)
-    // The view filled `request` in on Send: "" when it was waiting (it is answered ok
+    // The Payment request dialog shows `request`: "" when it was waiting (it is answered ok
     // {status: shown} now), "replaced" when it isn't the one waiting any more.
     SLOT(QString presentPaymentRequest(QString request))
-    // The person dismissed it, or sent it: gone (answered cancelled if it was still waiting).
+    // The person pressed Prepare payment on the dialog showing `request`: it is "prepared".
+    // Nothing is filled in without this.
+    SLOT(void preparePaymentRequest(QString request))
+    // The person dismissed it (the dialog, or the notice on Send), or sent it: gone (answered
+    // cancelled if it was still waiting).
     SLOT(void dismissPaymentRequest(QString request))
 
     // Asks from the person's click: blockchain.bridge with this public account as the recipient
