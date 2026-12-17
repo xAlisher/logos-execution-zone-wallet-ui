@@ -272,7 +272,10 @@ test("intents: lez.transfers.request with no wallet yet: the dialog shows, Prepa
   expectEqual(data.status, "shown", "the answer");
   const s = await payShown(app);
   expectEqual(s.to, B58, "the recipient, in full");
-  if (!/set up your wallet first/.test(s.walletFirst)) throw new Error(`the wallet-first line: "${s.walletFirst}"`);
+  // Whichever way in the wallet screen offers: its unlock, or setting one up.
+  const locked = await wallet(app, "d.needsPassword");
+  if (!(locked ? /unlock it first/ : /set up your wallet first/).test(s.walletFirst))
+    throw new Error(`the wallet-first line with needsPassword ${locked}: "${s.walletFirst}"`);
   await named(app, "lezPayReqPrepare", "clicked()");
   await preparedStays(app);
   expectEqual(await wallet(app, "d.appShown"), false, "the app, before the wallet");
