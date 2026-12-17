@@ -57,7 +57,7 @@ public:
     // without one nothing is prepared. dismissPayment() ends it: answered cancelled if it was
     // still waiting, else just gone. A newer request takes the place of any of these.
     QString presentPayment(const QString& request);
-    void preparePayment(const QString& request, const QString& from);
+    void preparePayment(const QString& request, const QString& from, bool fromPrivate = false);
     void dismissPayment(const QString& request);
     // What the view shows, as LEZWalletBackend.rep's paymentRequest; {} when none.
     QVariantMap payment() const { return m_payment; }

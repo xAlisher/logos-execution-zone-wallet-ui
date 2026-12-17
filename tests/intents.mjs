@@ -137,7 +137,8 @@ async function payShown(app) {
                            ["to", "lezPayReqTo"], ["kind", "lezPayReqKind"], ["keys", "lezPayReqKeys"],
                            ["keysFull", "lezPayReqKeysFull"], ["amount", "lezPayReqAmount"],
                            ["note", "lezPayReqNote"], ["nothingSent", "lezPayReqNothingSent"],
-                           ["payer", "lezPayReqPayer"], ["balance", "lezPayReqBalance"], ["prepare", "lezPayReqPrepare"],
+                           ["payer", "lezPayReqPayer"], ["balance", "lezPayReqBalance"], ["prefer", "lezPayReqPrefer"],
+                           ["prepare", "lezPayReqPrepare"],
                            ["dismiss", "lezPayReqDismiss"]]) {
     out[k] = name === null ? await wallet(app, "paymentRequestDialog.title")
                            : await named(app, name, "visible ? String(text) : ''");
@@ -640,6 +641,143 @@ test("intents: a request that comes during a send waits for the send to end", as
   expectEqual((await probeAnswer(app)).outcome, "ok", "answered once shown");
   await named(app, "lezPayReqDismiss", "clicked()");
   await dialogClosed(app);
+});
+
+// ---- prefer: how the requester would like to be paid ----
+
+// It only steers the paying side, and the dialog says what was asked.
+test("intents: a request's preferred payment type shows in the dialog", async (app) => {
+  await askToPay(app, { to: B58, amount: "5", prefer: "public" });
+  await payDialog(app);
+  expectEqual((await payShown(app)).prefer, "Asks for a public payment", "public");
+  await named(app, "lezPayReqDismiss", "clicked()");
+  await dialogClosed(app);
+  await askToPay(app, { to: B58, amount: "5", prefer: "private" });
+  const id = await payDialog(app);
+  if (!/^Asks for a private payment/.test((await payShown(app)).prefer)) throw new Error("no private line");
+  expectEqual(await wallet(app, "root.backend.paymentRequest.prefer"), "private", "the request's prefer");
+  // No private account can cover it: the usual account pays, and the line says why.
+  await wallet(app, `paymentRequestDialog.funds = { request: "${id}", state: "enough", accountId: "${"ab".repeat(32)}",
+      name: "", balance: "9000000000", fromPrivate: false, preferUnmet: "short" }`);
+  expectEqual((await payShown(app)).prefer, "Asks for a private payment: your private account can't cover it", "short");
+  await wallet(app, `paymentRequestDialog.funds = { request: "${id}", state: "enough", accountId: "${"ab".repeat(32)}",
+      name: "", balance: "9000000000", fromPrivate: false, preferUnmet: "none" }`);
+  expectEqual((await payShown(app)).prefer, "Asks for a private payment: you have no private account", "none");
+  await wallet(app, "paymentRequestDialog.funds = Qt.binding(function () { return root.backend.paymentFunds })");
+  await named(app, "lezPayReqDismiss", "clicked()");
+  await dialogClosed(app);
+  await askToPay(app, { to: B58 });
+  await payDialog(app);
+  expectEqual((await payShown(app)).prefer, "", "no preference, no line");
+  await named(app, "lezPayReqDismiss", "clicked()");
+  await dialogClosed(app);
+});
+
+test("intents: a prefer this app doesn't know is refused, and no dialog shows", async (app) => {
+  await askToPay(app, { to: B58, amount: "5", prefer: "bogus" });
+  expectEqual((await probeAnswer(app)).outcome, "error: bad_request", "the probe's outcome");
+  await new Promise((r) => setTimeout(r, 500));
+  expectEqual(await wallet(app, "paymentRequestDialog.visible"), false, "the dialog");
+  const notice = await wallet(app, "d.noticeMessage");
+  if (!/payment request couldn't be opened: it asks for a kind of payment this app doesn't know/.test(notice))
+    throw new Error(`the notice: "${notice}"`);
+});
+
+// ---- Request payment: a link to be paid into one of your own accounts ----
+
+const LINK_PREFIX = "basecamp://intent/lez.transfers.request?p=";
+function linkParams(link) {
+  if (!link.startsWith(LINK_PREFIX)) throw new Error(`not a payment link: "${link.slice(0, 80)}"`);
+  const p = link.slice(LINK_PREFIX.length);
+  if (/[=+/]/.test(p)) throw new Error(`not base64url: ${p.slice(0, 80)}`);
+  return JSON.parse(Buffer.from(p, "base64url").toString("utf8"));
+}
+// The Request payment dialog: its link field, the copy button's value, the QR code, the line
+// under it, and each field's error.
+async function linkShown(app) {
+  return JSON.parse(await wallet(app, `JSON.stringify({ opened: paymentLinkDialog.opened })`)).opened
+    ? {
+        link: await named(app, "lezPayLinkField", "text"),
+        copy: await named(app, "lezPayLinkCopy", "enabled ? value : ''"),
+        qr: await named(app, "lezPayLinkQr", "visible && valid ? text : ''"),
+        safety: await named(app, "lezPayLinkSafety", "visible ? text : ''"),
+        amountError: await named(app, "lezPayLinkAmountForm", "error"),
+        noteError: await named(app, "lezPayLinkNoteForm", "error"),
+      }
+    : null;
+}
+async function linkIs(app, expected, what) {
+  let s = null;
+  await app.waitFor(async () => {
+    s = await linkShown(app);
+    if (!s) throw new Error("the dialog isn't open");
+    const got = s.link ? JSON.stringify(linkParams(s.link), Object.keys(expected).sort()) : "";
+    const want = expected ? JSON.stringify(expected, Object.keys(expected).sort()) : "";
+    if (got !== want || (s.link && Object.keys(linkParams(s.link)).length !== Object.keys(expected).length))
+      throw new Error(`${got} != ${want}`);
+  }, { timeout: 10000, interval: 250, description: what });
+  return s;
+}
+
+test("intents: Request payment on an account page makes a link the request side reads back the same", async (app) => {
+  const account = await firstPublicAccount(app);
+  const to = base58(account);
+  await evalOn(app, "openAccountId", undefined, `(function () { root.currentTab = "balance"; appView.openAccountId = "${account}"; return true })()`);
+  await app.waitFor(async () => {
+    if (await named(app, "lezAccountPage", "visible") !== true) throw new Error("not open");
+  }, { timeout: 10000, interval: 250, description: "the account page" });
+  expectEqual(await named(app, "lezAccountPageRequestPayment", "text"), "Request payment", "the button");
+  await named(app, "lezAccountPageRequestPayment", "clicked()");
+  await app.waitFor(async () => {
+    if (await wallet(app, "paymentLinkDialog.opened") !== true) throw new Error("not open");
+  }, { timeout: 10000, interval: 250, description: "the Request payment dialog" });
+
+  // Nothing filled in: the account alone.
+  let s = await linkIs(app, { to }, "the link to the account");
+  expectEqual(s.copy, s.link, "Copy copies the link");
+  expectEqual(s.qr, s.link, "the QR code holds the link");
+  expectEqual(s.safety, "Anyone with this link can ask you to be paid this amount. It can't take money from you.", "the line");
+  expectEqual(await named(app, "lezPayLinkPrefer", "currentText"), "No preference", "the default type");
+
+  await named(app, "lezPayLinkAmount", `text = "5.50"`);
+  await named(app, "lezPayLinkNote", `text = "  Rent  "`);
+  await named(app, "lezPayLinkPrefer", "currentIndex = 2");
+  expectEqual(await named(app, "lezPayLinkPrefer", "currentText"), "Private", "the type picked");
+  s = await linkIs(app, { to, amount: "5.5", label: "Rent", prefer: "private" }, "the link with amount, note and type");
+  await named(app, "lezPayLinkPrefer", "currentIndex = 1");
+  s = await linkIs(app, { to, amount: "5.5", label: "Rent", prefer: "public" }, "the link asking for a public payment");
+
+  // What the request side would refuse makes no link, and the field says why.
+  await named(app, "lezPayLinkAmount", `text = "0"`);
+  s = await linkIs(app, null, "no link for an amount of 0");
+  if (!s.amountError) throw new Error("no amount error");
+  expectEqual(s.copy, "", "Copy, with no link");
+  await named(app, "lezPayLinkAmount", `text = ""`);
+  await named(app, "lezPayLinkNote", `text = "pay \u202Eme"`);
+  s = await linkIs(app, null, "no link for a note with a direction override");
+  if (!s.noteError) throw new Error("no note error");
+  await named(app, "lezPayLinkNote", `text = "Rent"`);
+  await named(app, "lezPayLinkPrefer", "currentIndex = 0");
+  s = await linkIs(app, { to, label: "Rent" }, "no prefer key with No preference");
+
+  // The link, clicked: the request side shows what was asked.
+  await named(app, "lezPayLinkAmount", `text = "5.5"`);
+  await named(app, "lezPayLinkPrefer", "currentIndex = 2");
+  s = await linkIs(app, { to, amount: "5.5", label: "Rent", prefer: "private" }, "the link");
+  await named(app, "lezPayLinkDone", "clicked()");
+  await app.waitFor(async () => {
+    if (await wallet(app, "paymentLinkDialog.visible") !== false) throw new Error("still open");
+  }, { timeout: 10000, interval: 250, description: "the dialog closed" });
+  await askToPay(app, linkParams(s.link));
+  await payDialog(app);
+  const shown = await payShown(app);
+  expectEqual(shown.to, to, "the recipient");
+  expectEqual(shown.amount, "5.5 TestToken", "the amount");
+  expectEqual(shown.note, "\u201CRent\u201D", "the note");
+  if (!/^Asks for a private payment/.test(shown.prefer)) throw new Error(`the type: "${shown.prefer}"`);
+  await named(app, "lezPayReqDismiss", "clicked()");
+  await dialogClosed(app);
+  await evalOn(app, "openAccountId", undefined, `(function () { appView.openAccountId = ""; return true })()`);
 });
 
 run();

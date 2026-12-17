@@ -207,7 +207,25 @@ QString baseUnits(const QString& amount) {
     return trimZeros(whole + fraction.leftJustified(kTokenDecimals, QLatin1Char('0'), true));
 }
 
-Funds fundsFor(const QString& amount, const QVector<Payer>& publicAccounts) {
+QString accountBase58(const QString& accountIdHex) {
+    Q_UNUSED(accountIdHex);
+    return {};
+}
+
+QString encodeLink(const QString& to, const QString& amount, const QString& label, const QString& prefer,
+                   QString* wrong) {
+    Q_UNUSED(to);
+    Q_UNUSED(amount);
+    Q_UNUSED(label);
+    Q_UNUSED(prefer);
+    Q_UNUSED(wrong);
+    return {};
+}
+
+Funds fundsFor(const QString& amount, const QVector<Payer>& publicAccounts, const QVector<Payer>& privateAccounts,
+               const QString& prefer) {
+    Q_UNUSED(privateAccounts);
+    Q_UNUSED(prefer);
     Funds f;
     if (publicAccounts.isEmpty()) {
         f.state = QStringLiteral("none");

@@ -11,7 +11,7 @@ const { test, run } = await import(resolve(root, "test-framework/framework.mjs")
 
 // What the app gets in a 390 px window beside Basecamp's sidebar.
 const PHONE = 290;
-const DIALOGS = ["setLabelDialog", "receiveDepositDialog", "nodeOfflineDialog", "paymentRequestDialog"];
+const DIALOGS = ["setLabelDialog", "receiveDepositDialog", "nodeOfflineDialog", "paymentRequestDialog", "paymentLinkDialog"];
 const hex = (c) => c.repeat(64);
 // Base58 "WWWWWW" + 33 × "2" + "WWWW": the widest an account's shortened address and name get.
 const WIDE_ACCOUNT = "078f358a100d571101a2626e40b85741932dab258d8961b8ab475df04830e4bb";
@@ -93,6 +93,11 @@ async function setDialogsUp(app) {
     // Its widest Pays from: a long name, the widest address, and not enough to pay.
     paymentRequestDialog.funds = { request: "narrow", state: "short", accountId: "${WIDE_ACCOUNT}",
         name: "${"W".repeat(32)}", balance: "123456789123456789123" }
+    // Its widest: a wide account, a link as long as a private account's, errors on both fields.
+    paymentLinkDialog.accountId = "${WIDE_ACCOUNT}"; paymentLinkDialog.isPublic = true
+    paymentLinkDialog.accountName = "${"W".repeat(32)}"
+    paymentLinkDialog.link = "basecamp://intent/lez.transfers.request?p=" + "W".repeat(3400)
+    paymentLinkDialog.wrong = ""
     return true })()`);
 }
 

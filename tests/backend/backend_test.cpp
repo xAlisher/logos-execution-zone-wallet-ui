@@ -378,6 +378,144 @@ private slots:
         QCOMPARE(payment_request::baseUnits("12.5"), QStringLiteral("12500000000"));
     }
 
+    // prefer: how the requester would like to be paid. "public" or "private"; absent is fine.
+    void aPreferIsTaken() {
+        payWaiting("p1", {{"to", kB58}, {"prefer", "private"}});
+        QCOMPARE(payment.value("prefer").toString(), QStringLiteral("private"));
+        payWaiting("p2", {{"to", keysJson()}, {"prefer", "public"}});
+        QCOMPARE(payment.value("prefer").toString(), QStringLiteral("public"));
+        payWaiting("p3", {{"to", kB58}});
+        QCOMPARE(payment.value("prefer").toString(), QString());
+    }
+
+    // Anything else is refused whole (G3): a preference this version doesn't know may mean
+    // something it would silently drop.
+    void aBadPreferIsRefused() {
+        refused("b1", payParams({{"to", kB58}, {"prefer", "bogus"}}), "prefer");
+        refused("b2", payParams({{"to", kB58}, {"prefer", "Private"}}), "prefer");
+        refused("b3", payParams({{"to", kB58}, {"prefer", ""}}), "prefer");
+        refused("b4", payParams({{"to", kB58}, {"prefer", 1}}), "prefer");
+        refused("b5", payParams({{"to", kB58}, {"prefer", QJsonValue()}}), "prefer");
+    }
+
+    // prefer "private" steers the paying side only: the private account holding the most pays,
+    // when it covers the amount; else the usual public account, and why not is said.
+    void preferPrivatePaysFromAPrivateAccountThatCovers() {
+        using payment_request::fundsFor;
+        const QVector<payment_request::Payer> pub{{"pa", "Pub", "9000000000"}};
+        const QVector<payment_request::Payer> priv{{"v1", "Priv", "1000000000"}, {"v2", "Priv2", "3000000000"}};
+        auto f = fundsFor("2", pub, priv, "private");
+        QCOMPARE(f.state, QStringLiteral("enough"));
+        QCOMPARE(f.accountId, QStringLiteral("v2"));
+        QCOMPARE(f.name, QStringLiteral("Priv2"));
+        QCOMPARE(f.balance, QStringLiteral("3000000000"));
+        QCOMPARE(f.fromPrivate, true);
+        QCOMPARE(f.preferUnmet, QString());
+        f = fundsFor("5", pub, priv, "private");
+        QCOMPARE(f.state, QStringLiteral("enough"));
+        QCOMPARE(f.accountId, QStringLiteral("pa"));
+        QCOMPARE(f.fromPrivate, false);
+        QCOMPARE(f.preferUnmet, QStringLiteral("short"));
+        f = fundsFor("5", pub, {}, "private");
+        QCOMPARE(f.accountId, QStringLiteral("pa"));
+        QCOMPARE(f.preferUnmet, QStringLiteral("none"));
+        // Which account pays isn't known until every private balance is read.
+        f = fundsFor("2", pub, {{"v1", "", ""}, {"v2", "", "3000000000"}}, "private");
+        QCOMPARE(f.state, QStringLiteral("checking"));
+        QCOMPARE(f.accountId, QString());
+        QCOMPARE(f.fromPrivate, false);
+        f = fundsFor(QString(), pub, priv, "private");
+        QCOMPARE(f.state, QStringLiteral("any"));
+        QCOMPARE(f.accountId, QStringLiteral("v2"));
+        QCOMPARE(f.fromPrivate, true);
+        f = fundsFor(QString(), pub, {{"v1", "", "0"}}, "private");
+        QCOMPARE(f.accountId, QStringLiteral("pa"));
+        QCOMPARE(f.preferUnmet, QStringLiteral("short"));
+        // "public", or none: the usual account.
+        for (const QString& prefer : {QStringLiteral("public"), QString()}) {
+            f = fundsFor("2", pub, priv, prefer);
+            QCOMPARE(f.accountId, QStringLiteral("pa"));
+            QCOMPARE(f.fromPrivate, false);
+            QCOMPARE(f.preferUnmet, QString());
+        }
+    }
+
+    void prepareSaysWhetherItPaysFromAPrivateAccount() {
+        payWaiting("p1", {{"to", kB58}, {"prefer", "private"}});
+        QCOMPARE(in->presentPayment("p1"), QString());
+        in->preparePayment("p1", kHex, true);
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("prepared"));
+        QCOMPARE(payment.value("fromPrivate").toBool(), true);
+        payWaiting("p2", {{"to", kB58}});
+        QCOMPARE(in->presentPayment("p2"), QString());
+        in->preparePayment("p2", kHex);
+        QCOMPARE(payment.value("fromPrivate").toBool(), false);
+    }
+
+    // The link the person makes to be paid decodes, on the request side, to what they asked.
+    void aPaymentLinkRoundTrips() {
+        const QString prefix = QStringLiteral("basecamp://intent/lez.transfers.request?p=");
+        const auto paramsOf = [&](const QString& link) {
+            if (!link.startsWith(prefix)) return QString();
+            const QString p = link.mid(prefix.size());
+            if (p.contains(QLatin1Char('=')) || p.contains(QLatin1Char('+')) || p.contains(QLatin1Char('/')))
+                return QString();
+            return QString::fromUtf8(QByteArray::fromBase64(
+                p.toLatin1(), QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+        };
+        QString wrong = QStringLiteral("unset");
+        const QString pubLink = payment_request::encodeLink(kB58, "5.50", "  Rent  ", "private", &wrong);
+        QCOMPARE(wrong, QString());
+        const QString pubParams = paramsOf(pubLink);
+        payment_request::Request r;
+        QCOMPARE(payment_request::decode(pubParams, &r), QString());
+        QCOMPARE(r.kind, QStringLiteral("public"));
+        QCOMPARE(r.to, kB58);
+        QCOMPARE(r.amount, QStringLiteral("5.5"));
+        QCOMPARE(r.label, QStringLiteral("Rent"));
+        QCOMPARE(r.prefer, QStringLiteral("private"));
+        // And through the app's own intake, as a clicked link.
+        QCOMPARE(in->deliver("l1", kPay, pubParams, "logos_link"), kTaken);
+        QTRY_COMPARE_WITH_TIMEOUT(payment.value("id").toString(), QStringLiteral("l1"), 5000);
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("waiting"));
+        QCOMPARE(payment.value("amount").toString(), QStringLiteral("5.5"));
+        QCOMPARE(payment.value("prefer").toString(), QStringLiteral("private"));
+
+        // A private account's receiving keys, nothing else: only `to` in the link.
+        const QString privLink = payment_request::encodeLink(keysJson(), QString(), QString(), QString(), &wrong);
+        QCOMPARE(wrong, QString());
+        const QString privParams = paramsOf(privLink);
+        QCOMPARE(parse(privParams).keys(), QStringList({"to"}));
+        QCOMPARE(payment_request::decode(privParams, &r), QString());
+        QCOMPARE(r.kind, QStringLiteral("private"));
+        QCOMPARE(parse(r.to), parse(keysJson()));
+        QCOMPARE(r.amount, QString());
+        QCOMPARE(r.prefer, QString());
+        QVERIFY(privLink.size() <= 8192);
+    }
+
+    // It refuses what the request side would refuse, and says which part.
+    void aPaymentLinkRefusesWhatTheRequestWould() {
+        const auto wrongOf = [](const QString& to, const QString& amount, const QString& label, const QString& prefer) {
+            QString wrong;
+            const QString link = payment_request::encodeLink(to, amount, label, prefer, &wrong);
+            return link.isEmpty() ? wrong : QStringLiteral("made a link");
+        };
+        QCOMPARE(wrongOf(kB58, "0", QString(), QString()), QStringLiteral("amount"));
+        QCOMPARE(wrongOf(kB58, "1.0000000001", QString(), QString()), QStringLiteral("amount"));
+        QCOMPARE(wrongOf(kB58, "1,5", QString(), QString()), QStringLiteral("amount"));
+        QCOMPARE(wrongOf(kB58, QString(), QStringLiteral("pay ‮me"), QString()), QStringLiteral("label"));
+        QCOMPARE(wrongOf(kB58, QString(), QStringLiteral("x").repeated(65), QString()), QStringLiteral("label"));
+        QCOMPARE(wrongOf(kHex, QString(), QString(), QString()), QStringLiteral("to"));
+        QCOMPARE(wrongOf(kB58, QString(), QString(), "bogus"), QStringLiteral("prefer"));
+        QCOMPARE(wrongOf(kB58, QString(), QStringLiteral("   "), QString()), QStringLiteral("made a link"));
+    }
+
+    void anAccountIdInBase58() {
+        QCOMPARE(payment_request::accountBase58(kHex), kB58);
+        QCOMPARE(payment_request::accountBase58(QStringLiteral("abc")), QString());
+    }
+
     // The amount and the label are optional; an app's request names the app, not a link.
     void aRecipientAloneFromAnAppIsTaken() {
         payWaiting("p1", {{"to", kB58Zero}}, "fundraiser_backend");
