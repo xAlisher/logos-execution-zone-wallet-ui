@@ -8,6 +8,7 @@ import Logos.Layouts
 
 import "../Base58.js" as Base58
 import "../Format.js" as Format
+import "../Units.js" as Units
 
 // Request payment: a basecamp:// link asking to be paid into one of the person's own accounts,
 // to share on the web or in any messenger. The person fills in an optional amount and note and a
@@ -109,7 +110,10 @@ LogosDialog {
                 objectName: "lezPayLinkAmount"
                 Layout.fillWidth: true
                 placeholderText: qsTr("Any amount, in TestToken")
-                inputMethodHints: Qt.ImhFormattedNumbersOnly
+                // As Send's Amount: digits and the locale's decimal point, at most 9 decimals.
+                validator: RegularExpressionValidator {
+                    regularExpression: Units.inputRegExp()
+                }
                 onTextChanged: d.want()
             }
         }
