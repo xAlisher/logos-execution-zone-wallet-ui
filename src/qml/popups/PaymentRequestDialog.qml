@@ -199,6 +199,26 @@ LogosDialog {
             }
         }
 
+        // How the requester would like to be paid. It only steers the paying side: Pays from below
+        // follows it when it can, and the person can switch on Send (G1).
+        LogosText {
+            objectName: "lezPayReqPrefer"
+            Layout.fillWidth: true
+            visible: root.request.prefer === "public" || root.request.prefer === "private"
+            wrapMode: Text.Wrap
+            color: Theme.palette.textSecondary
+            font.pixelSize: Theme.typography.secondaryText
+            text: {
+                if (root.request.prefer === "public")
+                    return qsTr("Asks for a public payment");
+                if (root.payer.preferUnmet === "short")
+                    return qsTr("Asks for a private payment: your private account can't cover it");
+                if (root.payer.preferUnmet === "none")
+                    return qsTr("Asks for a private payment: you have no private account");
+                return qsTr("Asks for a private payment");
+            }
+        }
+
         // The account Send starts on, and whether it can pay: the person can change it there.
         ColumnLayout {
             Layout.fillWidth: true
@@ -221,7 +241,8 @@ LogosDialog {
                         return "";
                     const address = Base58.encode(root.payer.accountId);
                     const name = root.payer.name || qsTr("Account %1").arg(Format.shortenHead(address));
-                    return name + "  ·  " + Format.shortenMiddle(address);
+                    const line = name + "  ·  " + Format.shortenMiddle(address);
+                    return root.payer.fromPrivate ? qsTr("%1 (private)").arg(line) : line;
                 }
             }
             LogosText {

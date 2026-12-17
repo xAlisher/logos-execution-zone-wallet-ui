@@ -139,12 +139,21 @@ request. It is reachable from links (`"web": true`):
   private recipient's keys JSON as *Copy keys* gives it;
 - `amount` (string, optional): in TestToken, a decimal with `.` and at most 9 decimals;
 - `label` (string, optional): a short note, shown as the requester's words, never as an
-  identity.
+  identity;
+- `prefer` (string, optional): `"public"` or `"private"`, how the requester would like to be
+  paid. It only steers the paying side: `"private"` starts Send on the person's private
+  account holding the most when it covers the amount (Deshielded, or Private for keys), else
+  on the usual account, and the dialog says why. The person can always switch.
+
+**Request payment**, on an account's page, makes such a link for that account (public: its
+id; private: its receiving keys), with an optional amount, note and preferred type, in a
+read-only field with a copy button and, when it fits, a QR code. The backend builds it and
+checks it with the same decoding, so the link reads back the same on the request side.
 
 The backend decodes it exactly (`src/payment_request.cpp`): Base58 of exactly 32 bytes
 written canonically, or keys of exactly 32 + 1184 bytes in hex; an amount over zero that
 fits u128; a label of 1 to 64 characters with no control or format characters; no other
-keys. Anything else is answered `bad_request`, nothing shows but a notice saying which part
+keys, and `prefer` exactly `"public"` or `"private"`. Anything else is answered `bad_request`, nothing shows but a notice saying which part
 was wrong, and nothing is filled in. A good one is put on screen at once and answered `ok`
 with `{status: "shown"}` then: with the wallet locked (or not made yet) as a line on the
 wallet screen ("A payment request is waiting: 5 TestToken. Unlock to review it."), whose

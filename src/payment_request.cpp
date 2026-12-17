@@ -151,7 +151,8 @@ QString decode(const QString& paramsJson, Request* out) {
     if (err.error != QJsonParseError::NoError || !doc.isObject()) return QStringLiteral("params");
     const QJsonObject p = doc.object();
     for (auto it = p.begin(); it != p.end(); ++it)
-        if (it.key() != QLatin1String("to") && it.key() != QLatin1String("amount") && it.key() != QLatin1String("label"))
+        if (it.key() != QLatin1String("to") && it.key() != QLatin1String("amount") && it.key() != QLatin1String("label")
+            && it.key() != QLatin1String("prefer"))
             return QStringLiteral("params");
 
     Request r;
@@ -177,6 +178,12 @@ QString decode(const QString& paramsJson, Request* out) {
         const QJsonValue label = p.value(QStringLiteral("label"));
         r.label = label.isString() ? label.toString().trimmed() : QString();
         if (!goodLabel(r.label)) return QStringLiteral("label");
+    }
+    if (p.contains(QStringLiteral("prefer"))) {
+        const QJsonValue prefer = p.value(QStringLiteral("prefer"));
+        r.prefer = prefer.isString() ? prefer.toString() : QString();
+        if (r.prefer != QLatin1String("public") && r.prefer != QLatin1String("private"))
+            return QStringLiteral("prefer");
     }
     if (out) *out = r;
     return {};
@@ -208,41 +215,87 @@ QString baseUnits(const QString& amount) {
 }
 
 QString accountBase58(const QString& accountIdHex) {
-    Q_UNUSED(accountIdHex);
-    return {};
+    if (!isHex(accountIdHex, kAccountBytes)) return {};
+    return base58Encode(QByteArray::fromHex(accountIdHex.toLatin1()));
 }
 
 QString encodeLink(const QString& to, const QString& amount, const QString& label, const QString& prefer,
                    QString* wrong) {
-    Q_UNUSED(to);
-    Q_UNUSED(amount);
-    Q_UNUSED(label);
-    Q_UNUSED(prefer);
-    Q_UNUSED(wrong);
-    return {};
+    QJsonObject params{{QStringLiteral("to"), to}};
+    if (!amount.isEmpty()) params.insert(QStringLiteral("amount"), amount);
+    if (!label.trimmed().isEmpty()) params.insert(QStringLiteral("label"), label.trimmed());
+    if (!prefer.isEmpty()) params.insert(QStringLiteral("prefer"), prefer);
+    // The request side's own check, so a link made here is one it takes; then written as it
+    // reads it back (canonical amount, trimmed note).
+    Request r;
+    const QString bad = decode(QString::fromUtf8(QJsonDocument(params).toJson(QJsonDocument::Compact)), &r);
+    if (wrong) *wrong = bad;
+    if (!bad.isEmpty()) return {};
+    QJsonObject clean{{QStringLiteral("to"), r.to}};
+    if (!r.amount.isEmpty()) clean.insert(QStringLiteral("amount"), r.amount);
+    if (!r.label.isEmpty()) clean.insert(QStringLiteral("label"), r.label);
+    if (!r.prefer.isEmpty()) clean.insert(QStringLiteral("prefer"), r.prefer);
+    const QByteArray json = QJsonDocument(clean).toJson(QJsonDocument::Compact);
+    return QStringLiteral("basecamp://intent/lez.transfers.request?p=")
+           + QString::fromLatin1(json.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
 }
+
+namespace {
+
+// The account Send's From list starts on among `accounts`: the one holding the most (the first of
+// equals) once every balance is read, else the first; -1 for none. `allRead` says which.
+int startingAccount(const QVector<Payer>& accounts, bool* allRead) {
+    *allRead = true;
+    if (accounts.isEmpty()) return -1;
+    int pick = 0;
+    for (int i = 0; i < accounts.size(); ++i) {
+        const QString& b = accounts.at(i).balance;
+        if (b.isEmpty())
+            *allRead = false;
+        else if (*allRead && compareUnits(b, accounts.at(pick).balance) > 0)
+            pick = i;
+    }
+    return *allRead ? pick : 0;
+}
+
+}  // namespace
 
 Funds fundsFor(const QString& amount, const QVector<Payer>& publicAccounts, const QVector<Payer>& privateAccounts,
                const QString& prefer) {
-    Q_UNUSED(privateAccounts);
-    Q_UNUSED(prefer);
     Funds f;
+    if (prefer == QLatin1String("private")) {
+        bool privateRead = false;
+        const int i = startingAccount(privateAccounts, &privateRead);
+        if (i >= 0 && !privateRead) {
+            // Which account pays isn't known until every private balance is read.
+            f.state = QStringLiteral("checking");
+            return f;
+        }
+        if (i >= 0) {
+            const Payer& p = privateAccounts.at(i);
+            const bool covers = amount.isEmpty() ? compareUnits(p.balance, QStringLiteral("0")) > 0
+                                                 : compareUnits(baseUnits(amount), p.balance) <= 0;
+            if (covers) {
+                f.state = amount.isEmpty() ? QStringLiteral("any") : QStringLiteral("enough");
+                f.accountId = p.accountId;
+                f.name = p.name;
+                f.balance = p.balance;
+                f.fromPrivate = true;
+                return f;
+            }
+        }
+        f = fundsFor(amount, publicAccounts);
+        f.preferUnmet = i < 0 ? QStringLiteral("none") : QStringLiteral("short");
+        return f;
+    }
     if (publicAccounts.isEmpty()) {
         f.state = QStringLiteral("none");
         return f;
     }
     // Send's From list shows the first account until every balance is read, then the one holding
     // the most (AccountComboBox's preferFunded).
-    int pick = 0;
-    bool allRead = true;
-    for (int i = 0; i < publicAccounts.size(); ++i) {
-        const QString& b = publicAccounts.at(i).balance;
-        if (b.isEmpty())
-            allRead = false;
-        else if (allRead && compareUnits(b, publicAccounts.at(pick).balance) > 0)
-            pick = i;
-    }
-    if (!allRead) pick = 0;
+    bool allRead = false;
+    const int pick = startingAccount(publicAccounts, &allRead);
     const Payer& p = publicAccounts.at(pick);
     f.accountId = p.accountId;
     f.name = p.name;

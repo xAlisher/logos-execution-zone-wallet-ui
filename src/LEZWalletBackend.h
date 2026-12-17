@@ -88,6 +88,7 @@ public slots:
     void declineDepositRequest(QString request) override;
     QString presentPaymentRequest(QString request) override;
     QString preparePaymentRequest(QString request) override;
+    QString paymentLink(QString accountIdHex, QString amount, QString label, QString prefer) override;
     void dismissPaymentRequest(QString request) override;
     void askBridge(QString accountIdHex, QString label) override;
     void askReceiveAddress() override;

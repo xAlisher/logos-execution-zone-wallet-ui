@@ -53,8 +53,8 @@ public:
     // presentPayment() answers it ok {status: shown} and returns "", or "replaced" when `request`
     // isn't the one waiting.
     // preparePayment() is the person's Prepare payment on the dialog: the request shown becomes
-    // "prepared", for Send to be filled in, paying from `from` (the account the dialog named, hex);
-    // without one nothing is prepared. dismissPayment() ends it: answered cancelled if it was
+    // "prepared", for Send to be filled in, paying from `from` (the account the dialog named, hex;
+    // `fromPrivate` when it is a private account); without one nothing is prepared. dismissPayment() ends it: answered cancelled if it was
     // still waiting, else just gone. A newer request takes the place of any of these.
     QString presentPayment(const QString& request);
     void preparePayment(const QString& request, const QString& from, bool fromPrivate = false);

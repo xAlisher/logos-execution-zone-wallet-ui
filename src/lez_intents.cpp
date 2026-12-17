@@ -195,6 +195,7 @@ void LezIntents::takePayment(const QString& dispatch, const QString& app, const 
     shown.insert(QStringLiteral("toHex"), r.toHex);
     shown.insert(QStringLiteral("amount"), r.amount);
     shown.insert(QStringLiteral("label"), r.label);
+    shown.insert(QStringLiteral("prefer"), r.prefer);
     setPayment(shown);
 }
 
@@ -211,7 +212,6 @@ QString LezIntents::presentPayment(const QString& request) {
 }
 
 void LezIntents::preparePayment(const QString& request, const QString& from, bool fromPrivate) {
-    Q_UNUSED(fromPrivate);
     if (request.isEmpty() || from.isEmpty() || m_payment.value(QStringLiteral("id")).toString() != request
         || m_payment.value(QStringLiteral("state")).toString() != QStringLiteral("shown"))
         return;
@@ -219,6 +219,7 @@ void LezIntents::preparePayment(const QString& request, const QString& from, boo
     QVariantMap prepared = m_payment;
     prepared.insert(QStringLiteral("state"), QStringLiteral("prepared"));
     prepared.insert(QStringLiteral("from"), from);
+    prepared.insert(QStringLiteral("fromPrivate"), fromPrivate);
     setPayment(prepared);
 }
 

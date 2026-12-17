@@ -28,6 +28,8 @@ Item {
 
     signal backRequested
     signal sendRequested(string accountId, bool isPublic)
+    // Request payment: a link asking to be paid into this account.
+    signal paymentLinkRequested(string accountId, bool isPublic, string name)
     signal labelRequested(string accountId, bool isPublic)
     // This public account's initial key and on-chain state are wanted (they arrive in accountInfo).
     signal accountInfoWanted(string accountIdHex)
@@ -148,6 +150,11 @@ Item {
                         }
                     ]
                     rightActions: [
+                        LogosButton {
+                            objectName: "lezAccountPageRequestPayment"
+                            text: qsTr("Request payment")
+                            onClicked: root.paymentLinkRequested(root.row.accountId, root.isPublic, root.row.name)
+                        },
                         LogosButton {
                             objectName: "lezAccountPageSend"
                             variant: LogosButton.Variant.Primary

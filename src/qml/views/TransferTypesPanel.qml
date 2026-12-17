@@ -40,7 +40,7 @@ Item {
     // Which form is open, so a result shows only under the transfer type that sent it.
     readonly property string formKey: "send:" + transferTypeBar.currentIndex
     // A payment request to fill in (the backend's paymentRequest once the person pressed Prepare
-    // payment), {} for none: {id, kind, to, amount, from}. It only suggests: the recipient and
+    // payment), {} for none: {id, kind, to, amount, from, fromPrivate}. It only suggests: the recipient and
     // the amount are filled in, From starts on the account the dialog named, and the person can
     // change any of them and presses Send.
     property var paymentRequest: ({})
@@ -110,8 +110,10 @@ Item {
             d.requestPrivate = req.kind === "private"
             d.requestAmount = (req.amount || "").replace(".", Qt.locale().decimalPoint)
             // A private recipient opens on Shielded (a public balance pays it), a public one on
-            // Public; either can switch to the other type that pays the same kind of recipient.
-            transferTypeBar.currentIndex = d.requestPrivate ? 2 : 0
+            // Public; paid from a private account (a request preferring it, which that account
+            // covers): Private and Deshielded. Either can switch to the other type that pays the
+            // same kind of recipient.
+            transferTypeBar.currentIndex = req.fromPrivate === true ? (d.requestPrivate ? 1 : 3) : (d.requestPrivate ? 2 : 0)
             d.ownTo = ""
             toField.text = d.requestTo
             amountField.text = d.requestAmount

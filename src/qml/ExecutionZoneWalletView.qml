@@ -589,6 +589,7 @@ Rectangle {
             const what = req.reason === "to" ? qsTr("the recipient isn't a LEZ account this app can pay.")
                        : req.reason === "amount" ? qsTr("the amount isn't a valid %1 amount.").arg(Units.SYMBOL)
                        : req.reason === "label" ? qsTr("its note has characters this app doesn't show.")
+                       : req.reason === "prefer" ? qsTr("it asks for a kind of payment this app doesn't know.")
                        : qsTr("it asks for something this version of the app doesn't support.")
             return req.fromLink ? qsTr("A payment link couldn't be opened: %1").arg(what)
                                 : qsTr("%1's payment request couldn't be opened: %2").arg(req.requester || qsTr("An app")).arg(what)
@@ -695,6 +696,32 @@ Rectangle {
         }
         // A request that came while it closed, or the line once the wallet closed under it.
         onClosed: paymentPrompt.sync()
+    }
+
+    // Request payment: the backend builds and checks the link (paymentLink); only the answer to
+    // the latest values is shown, so a slow answer never overwrites a newer one.
+    PaymentLinkDialog {
+        id: paymentLinkDialog
+
+        property int asked: 0
+        onLinkWanted: (amount, label, prefer) => {
+            if (!root.backend) return
+            const ticket = ++asked
+            logos.watch(root.backend.paymentLink(paymentLinkDialog.accountId, amount, label, prefer),
+                function (raw) {
+                    if (ticket !== asked) return
+                    let r = {}
+                    try { r = JSON.parse(raw) } catch (e) {}
+                    paymentLinkDialog.link = r.link || ""
+                    paymentLinkDialog.wrong = r.link ? "" : (r.wrong || "to")
+                },
+                function (err) {
+                    if (ticket !== asked) return
+                    paymentLinkDialog.link = ""
+                    paymentLinkDialog.wrong = "to"
+                    console.warn("paymentLink failed:", err)
+                })
+        }
     }
 
     ReceiveDepositDialog {
@@ -1376,6 +1403,7 @@ Rectangle {
                     setLabelDialog.isPublic = isPublic
                     setLabelDialog.open()
                 }
+                onPaymentLinkRequested: (accountId, isPublic, name) => paymentLinkDialog.openFor(accountId, isPublic, name)
             }
         }
     }

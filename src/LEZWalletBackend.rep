@@ -146,14 +146,16 @@ class LEZWalletBackend
     SLOT(void declineDepositRequest(QString request))
 
     // A lez.transfers.request (a payment link, or an app asking the person to pay), {} when
-    //   none: {id, state, replaced, fromLink, requester, kind, to, toHex, amount, label, from,
-    //   reason}.
+    //   none: {id, state, replaced, fromLink, requester, kind, to, toHex, amount, label, prefer,
+    //   from, fromPrivate, reason}.
     //   state: "waiting" (to be put on screen), "shown" (on screen, answered ok: the wallet
     //     screen's waiting line while the wallet isn't open, the Payment request dialog once it is
     //     and no send is running), "prepared" (the person pressed Prepare payment: Send is filled
-    //     in, paying from `from`, the account the dialog named), "refused" (it didn't decode:
-    //     answered bad_request; reason names the field: "to", "amount", "label" or "params";
-    //     nothing else is set).
+    //     in, paying from `from`, the account the dialog named; fromPrivate when it is a private
+    //     account), "refused" (it didn't decode: answered bad_request; reason names the field:
+    //     "to", "amount", "label", "prefer" or "params"; nothing else is set).
+    //   prefer: how the requester would like to be paid, "public", "private" or "" (none). It only
+    //     steers the paying side (paymentFunds); the person can always switch.
     //   replaced: it took the place of a request still waiting, shown or prepared.
     //   fromLink: a basecamp:// link clicked outside Basecamp (no app to name); else requester is
     //     the asking app, as the host attests it.
@@ -163,10 +165,13 @@ class LEZWalletBackend
     // A newer request replaces it. Validated in src/payment_request.cpp; the contract is in README.
     PROP(QVariantMap paymentRequest READONLY)
     // What pays the request on screen, with the wallet open; {} otherwise:
-    //   {request, state, accountId, name, balance}. accountId (hex) and name: the public account
-    //   Send's From list starts on. balance: its balance in base units, "" until every public
-    //   balance is read. state: "checking" (a balance isn't read yet), "enough" or "short" for the
-    //   amount asked, "any" (no amount asked: nothing to check), "none" (no public account).
+    //   {request, state, accountId, name, balance, fromPrivate, preferUnmet}. accountId (hex) and
+    //   name: the public account Send's From list starts on, or with prefer "private" the private
+    //   account holding the most when it covers the amount (fromPrivate). balance: its balance in
+    //   base units, "" until every balance it is picked from is read. state: "checking" (a balance
+    //   isn't read yet), "enough" or "short" for the amount asked, "any" (no amount asked: nothing
+    //   to check), "none" (no public account). preferUnmet: why a preferred private payment isn't
+    //   the one offered, "short" or "none" (no private account); "" otherwise.
     PROP(QVariantMap paymentFunds READONLY)
     // The view puts `request` on screen (the waiting line, or the dialog): "" when it was waiting
     // (it is answered ok {status: shown} now), "replaced" when it isn't the one waiting any more.
@@ -176,6 +181,12 @@ class LEZWalletBackend
     // "short", "none"), or "replaced" when `request` isn't the one paymentFunds is for. Nothing is
     // filled in without this.
     SLOT(QString preparePaymentRequest(QString request))
+    // A link asking to be paid into this wallet's account `accountIdHex` (a public account's id, or
+    // a private account's receiving keys, as `to`), with `amount` (display units, "." decimal),
+    // `label` and `prefer` ("public", "private"), "" for none of each. JSON {link, wrong}: the
+    // basecamp:// link, or "" and `wrong` naming what the request side would refuse ("to",
+    // "amount", "label", "prefer").
+    SLOT(QString paymentLink(QString accountIdHex, QString amount, QString label, QString prefer))
     // The person dismissed it (the dialog, or the notice on Send), or sent it: gone (answered
     // cancelled if it was still waiting).
     SLOT(void dismissPaymentRequest(QString request))

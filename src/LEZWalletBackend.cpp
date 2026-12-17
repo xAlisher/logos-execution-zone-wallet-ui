@@ -1176,8 +1176,30 @@ QString LEZWalletBackend::preparePaymentRequest(QString request)
         qInfo().noquote() << "lez_wallet_ui: lez.transfers.request not prepared:" << state;
         return state;
     }
-    m_intents->preparePayment(request, funds.value(QStringLiteral("accountId")).toString());
+    m_intents->preparePayment(request, funds.value(QStringLiteral("accountId")).toString(),
+                              funds.value(QStringLiteral("fromPrivate")).toBool());
     return QString();
+}
+
+// The link that asks to be paid into one of this wallet's accounts: a public account's id, or a
+// private account's receiving keys, as `to`. Built and checked here (payment_request::encodeLink:
+// the request side's own decode), never in the view (G4).
+QString LEZWalletBackend::paymentLink(QString accountIdHex, QString amount, QString label, QString prefer)
+{
+    QString to;
+    for (int i = 0; i < m_accountModel->count() && to.isEmpty(); ++i) {
+        const QModelIndex idx = m_accountModel->index(i, 0);
+        if (m_accountModel->data(idx, LEZWalletAccountModel::AccountIdRole).toString() != accountIdHex)
+            continue;
+        to = m_accountModel->data(idx, LEZWalletAccountModel::IsPublicRole).toBool()
+                 ? payment_request::accountBase58(accountIdHex)
+                 : m_accountModel->data(idx, LEZWalletAccountModel::KeysJsonRole).toString();
+    }
+    QString wrong = to.isEmpty() ? QStringLiteral("to") : QString();
+    const QString link = wrong.isEmpty() ? payment_request::encodeLink(to, amount, label, prefer, &wrong) : QString();
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("link"), link},
+                                                       {QStringLiteral("wrong"), wrong}})
+                                 .toJson(QJsonDocument::Compact));
 }
 
 void LEZWalletBackend::updatePaymentFunds()
@@ -1187,22 +1209,24 @@ void LEZWalletBackend::updatePaymentFunds()
     QVariantMap funds;
     if (isWalletOpen() && !m_unloading
         && (state == QStringLiteral("waiting") || state == QStringLiteral("shown") || state == QStringLiteral("prepared"))) {
-        QVector<payment_request::Payer> payers;
+        QVector<payment_request::Payer> publicPayers, privatePayers;
         for (int i = 0; i < m_accountModel->count(); ++i) {
             const QModelIndex idx = m_accountModel->index(i, 0);
-            if (!m_accountModel->data(idx, LEZWalletAccountModel::IsPublicRole).toBool())
-                continue;
-            payers.append({m_accountModel->data(idx, LEZWalletAccountModel::AccountIdRole).toString(),
-                           m_accountModel->data(idx, LEZWalletAccountModel::NameRole).toString(),
-                           m_accountModel->data(idx, LEZWalletAccountModel::BalanceRole).toString()});
+            (m_accountModel->data(idx, LEZWalletAccountModel::IsPublicRole).toBool() ? publicPayers : privatePayers)
+                .append({m_accountModel->data(idx, LEZWalletAccountModel::AccountIdRole).toString(),
+                         m_accountModel->data(idx, LEZWalletAccountModel::NameRole).toString(),
+                         m_accountModel->data(idx, LEZWalletAccountModel::BalanceRole).toString()});
         }
         const payment_request::Funds f =
-            payment_request::fundsFor(request.value(QStringLiteral("amount")).toString(), payers);
+            payment_request::fundsFor(request.value(QStringLiteral("amount")).toString(), publicPayers, privatePayers,
+                                      request.value(QStringLiteral("prefer")).toString());
         funds = {{QStringLiteral("request"), request.value(QStringLiteral("id"))},
                  {QStringLiteral("state"), f.state},
                  {QStringLiteral("accountId"), f.accountId},
                  {QStringLiteral("name"), f.name},
-                 {QStringLiteral("balance"), f.balance}};
+                 {QStringLiteral("balance"), f.balance},
+                 {QStringLiteral("fromPrivate"), f.fromPrivate},
+                 {QStringLiteral("preferUnmet"), f.preferUnmet}};
     }
     if (funds != paymentFunds())
         setPaymentFunds(funds);

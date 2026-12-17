@@ -78,6 +78,8 @@ Item {
     signal transferDeshieldedRequested(string fromAccountId, string toAccountId, string amount)
     signal bridgeWithdrawRequested(string fromAccountId, string bedrockAccountPkHex, string amount)
     signal labelRequested(string accountId, bool isPublic)
+    // Request payment on an account's page.
+    signal paymentLinkRequested(string accountId, bool isPublic, string name)
     // A public account's key and on-chain state are wanted (they arrive in accountInfo).
     signal accountInfoWanted(string accountIdHex)
     // Open the Blockchain app's Bridge with this public account as the recipient.
@@ -153,6 +155,7 @@ Item {
                     sendPanel.preselect(id, isPublic);
                 }
                 onLabelRequested: (accountId, isPublic) => root.labelRequested(accountId, isPublic)
+                onPaymentLinkRequested: (accountId, isPublic, name) => root.paymentLinkRequested(accountId, isPublic, name)
                 onViewInExplorerRequested: (id) => root.viewAccountInExplorerRequested(id)
             }
         }
