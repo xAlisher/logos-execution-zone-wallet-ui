@@ -117,6 +117,9 @@ const waitingLine = (amount, locked) => (amount ? `A payment request is waiting:
 
 // The probe asks the LEZ app to be paid with `params`; the chooser offers the LEZ app.
 async function askToPay(app, params) {
+  // Funds set by hand in an earlier test (that may have failed before it put them back) are the
+  // backend's again.
+  await wallet(app, "paymentRequestDialog.funds = Qt.binding(function () { return root.backend.paymentFunds })");
   await probe(app, `backend.ask("${PAY}", ${JSON.stringify(JSON.stringify(params))})`);
   await choose(app, PAY, APP);
 }
@@ -391,7 +394,7 @@ test("intents: with the wallet open the dialog names the account it pays from; P
   // Not enough: says how much there is; Prepare stays off, Dismiss on.
   await wallet(app, `paymentRequestDialog.funds = { request: "${id}", state: "short", accountId: "${funds.accountId}",
       name: "", balance: "1500000000" }`);
-  expectEqual((await payShown(app)).balance, "Not enough TestToken (you have 1.5 TestToken)", "the short line");
+  expectEqual((await payShown(app)).balance, "Not enough TestToken (you have 1.5\u00A0TestToken)", "the short line");
   expectEqual(await prepareEnabled(app), false, "Prepare payment, not enough");
   expectEqual(await named(app, "lezPayReqDismiss", "enabled"), true, "Dismiss");
   await wallet(app, "paymentRequestDialog.funds = Qt.binding(function () { return root.backend.paymentFunds })");
