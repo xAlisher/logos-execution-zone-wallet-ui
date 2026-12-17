@@ -88,7 +88,7 @@ LogosDialog {
         LogosText {
             objectName: "lezPayLinkAccount"
             Layout.fillWidth: true
-            wrapMode: Text.WrapAnywhere
+            wrapMode: Text.Wrap
             textFormat: Text.PlainText
             color: Theme.palette.textSecondary
             font.pixelSize: Theme.typography.secondaryText
