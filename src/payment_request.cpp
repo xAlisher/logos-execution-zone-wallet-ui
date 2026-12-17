@@ -182,4 +182,15 @@ QString decode(const QString& paramsJson, Request* out) {
     return {};
 }
 
+Funds fundsFor(const QString& amount, const QVector<Payer>& publicAccounts) {
+    Q_UNUSED(amount);
+    Q_UNUSED(publicAccounts);
+    return {};
+}
+
+QString baseUnits(const QString& amount) {
+    Q_UNUSED(amount);
+    return {};
+}
+
 }  // namespace payment_request

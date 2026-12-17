@@ -1156,7 +1156,7 @@ QString LEZWalletBackend::presentPaymentRequest(QString request)
 
 void LEZWalletBackend::preparePaymentRequest(QString request)
 {
-    m_intents->preparePayment(request);
+    m_intents->preparePayment(request, QString());
 }
 
 void LEZWalletBackend::dismissPaymentRequest(QString request)

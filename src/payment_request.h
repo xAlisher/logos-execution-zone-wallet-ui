@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <QString>
+#include <QVector>
 
 // lez.transfers.request's params (a donation link, or another app asking the person to pay),
 // decoded to exactly what the Send form pays. Untrusted input: a link is written by anyone, so
@@ -27,5 +28,31 @@ QString decode(const QString& paramsJson, Request* out);
 // `text` as a public account id: Base58 of exactly 32 bytes, written canonically. Its 64
 // lowercase hex, else "".
 QString publicAccountHex(const QString& text);
+
+// An account Send can pay from: its id (hex), its name ("" for none), its balance in base units
+// ("" while it isn't read).
+struct Payer {
+    QString accountId;
+    QString name;
+    QString balance;
+};
+
+// The account a payment request would be paid from, and whether it covers the amount.
+struct Funds {
+    // "checking": a balance isn't read yet; "enough" or "short" for the amount asked; "any": the
+    // request names no amount, so nothing to check; "none": no public account to pay from.
+    QString state;
+    QString accountId;
+    QString name;
+    QString balance;
+};
+
+// For a request asking `amount` (display units, canonical; "" for none), paid from one of
+// `publicAccounts`: the one Send's From list starts on, the one holding the most (the first of
+// equals), or the first while any balance is unread.
+Funds fundsFor(const QString& amount, const QVector<Payer>& publicAccounts);
+
+// `amount` (display units, canonical) in base units: "0.25" is "250000000".
+QString baseUnits(const QString& amount);
 
 }  // namespace payment_request

@@ -5,6 +5,7 @@
 
 #include "logos_sdk.h"
 #include "lez_intents.h"
+#include "payment_request.h"
 
 namespace {
 QJsonObject parse(const QString &s) { return QJsonDocument::fromJson(s.toUtf8()).object(); }
@@ -243,19 +244,19 @@ private slots:
     // another one, isn't prepared. Prepared or dismissed, it is answered nothing more.
     void prepareFillsInOnlyTheRequestShown() {
         payWaiting("p1", {{"to", kB58}, {"amount", "5"}, {"label", "Donate"}});
-        in->preparePayment("p1");
+        in->preparePayment("p1", kHex);
         QCOMPARE(payment.value("state").toString(), QStringLiteral("waiting"));
         QCOMPARE(in->presentPayment("p1"), QString());
-        in->preparePayment("other");
+        in->preparePayment("other", kHex);
         QCOMPARE(payment.value("state").toString(), QStringLiteral("shown"));
-        in->preparePayment("p1");
+        in->preparePayment("p1", kHex);
         QCOMPARE(payment.value("state").toString(), QStringLiteral("prepared"));
         QCOMPARE(payment.value("id").toString(), QStringLiteral("p1"));
         QCOMPARE(payment.value("to").toString(), kB58);
         QCOMPARE(payment.value("amount").toString(), QStringLiteral("5"));
         QCOMPARE(payment.value("label").toString(), QStringLiteral("Donate"));
         // Prepared twice, or shown again: no change, no answer.
-        in->preparePayment("p1");
+        in->preparePayment("p1", kHex);
         QCOMPARE(in->presentPayment("p1"), QStringLiteral("replaced"));
         QCOMPARE(payment.value("state").toString(), QStringLiteral("prepared"));
         in->dismissPayment("p1");
@@ -275,7 +276,7 @@ private slots:
         QTest::qWait(100);
         QCOMPARE(answers("p1"), 1);
         QVERIFY(answer("p1").ok);
-        in->preparePayment("p1");
+        in->preparePayment("p1", kHex);
         QVERIFY(payment.isEmpty());
     }
 
@@ -287,11 +288,11 @@ private slots:
         payWaiting("p2", {{"to", kB58Zero}, {"amount", "7"}});
         QCOMPARE(payment.value("replaced").toBool(), true);
         QCOMPARE(payment.value("to").toString(), kB58Zero);
-        in->preparePayment("p1");
+        in->preparePayment("p1", kHex);
         QCOMPARE(payment.value("id").toString(), QStringLiteral("p2"));
         QCOMPARE(payment.value("state").toString(), QStringLiteral("waiting"));
         QCOMPARE(in->presentPayment("p2"), QString());
-        in->preparePayment("p2");
+        in->preparePayment("p2", kHex);
         payWaiting("p3", {{"to", kB58}});
         QCOMPARE(payment.value("replaced").toBool(), true);
         QTest::qWait(100);
@@ -311,10 +312,70 @@ private slots:
         payWaiting("p1", {{"to", kB58}});
         QCOMPARE(in->presentPayment("p1"), QString());
         refused("b1", payParams({{"to", kHex}}), "to");
-        in->preparePayment("p1");
+        in->preparePayment("p1", kHex);
         QCOMPARE(payment.value("state").toString(), QStringLiteral("refused"));
         QCOMPARE(answers("p1"), 1);
         QVERIFY(answer("p1").ok);
+    }
+
+    // Prepare payment carries the account the dialog named, which Send starts on. Without one
+    // nothing is prepared (fail closed): Send never opens on an account nobody was shown.
+    void prepareCarriesTheAccountItPaysFrom() {
+        payWaiting("p1", {{"to", kB58}, {"amount", "5"}});
+        QCOMPARE(in->presentPayment("p1"), QString());
+        in->preparePayment("p1", QString());
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("shown"));
+        QVERIFY(!payment.contains("from"));
+        in->preparePayment("p1", kHex);
+        QCOMPARE(payment.value("state").toString(), QStringLiteral("prepared"));
+        QCOMPARE(payment.value("from").toString(), kHex);
+    }
+
+    // The account a request is paid from is the one Send's From list starts on: the one holding
+    // the most (the first of equals) once every balance is read, the first until then. Its balance
+    // is checked against the amount only once it is read, and only when there is an amount.
+    void theFundsNameTheAccountSendStartsOn() {
+        using payment_request::fundsFor;
+        const QString checking = QStringLiteral("checking"), enough = QStringLiteral("enough"),
+                      shortOf = QStringLiteral("short"), any = QStringLiteral("any");
+        QCOMPARE(fundsFor("5", {}).state, QStringLiteral("none"));
+        QCOMPARE(fundsFor(QString(), {}).state, QStringLiteral("none"));
+
+        const QVector<payment_request::Payer> unread{{"a1", "One", ""}, {"a2", "Two", "9000000000"}};
+        auto f = fundsFor("5", unread);
+        QCOMPARE(f.state, checking);
+        QCOMPARE(f.accountId, QStringLiteral("a1"));
+        QCOMPARE(f.balance, QString());
+        f = fundsFor(QString(), unread);
+        QCOMPARE(f.state, any);
+        QCOMPARE(f.accountId, QStringLiteral("a1"));
+
+        const QVector<payment_request::Payer> read{
+            {"a1", "One", "4000000000"}, {"a2", "Two", "7000000000"}, {"a3", "Three", "7000000000"}};
+        f = fundsFor("5", read);
+        QCOMPARE(f.state, enough);
+        QCOMPARE(f.accountId, QStringLiteral("a2"));
+        QCOMPARE(f.name, QStringLiteral("Two"));
+        QCOMPARE(f.balance, QStringLiteral("7000000000"));
+        QCOMPARE(fundsFor("7", read).state, enough);
+        QCOMPARE(fundsFor("7.000000001", read).state, shortOf);
+        QCOMPARE(fundsFor(QString(), read).state, any);
+        QCOMPARE(fundsFor(QString(), read).accountId, QStringLiteral("a2"));
+
+        QCOMPARE(fundsFor("0.25", {{"a1", "", "250000000"}}).state, enough);
+        QCOMPARE(fundsFor("0.25", {{"a1", "", "249999999"}}).state, shortOf);
+        QCOMPARE(fundsFor("5", {{"a1", "", "0"}}).state, shortOf);
+        // Past 64 bits: compared as numbers, not as text.
+        QCOMPARE(fundsFor("340282366920938463463", {{"a1", "", "340282366920938463462999999999"}}).state, shortOf);
+        QCOMPARE(fundsFor("340282366920938463463", {{"a1", "", "340282366920938463463000000000"}}).state, enough);
+        QCOMPARE(fundsFor("9", {{"a1", "", "10000000000"}}).state, enough);
+    }
+
+    void anAmountInBaseUnits() {
+        QCOMPARE(payment_request::baseUnits("5"), QStringLiteral("5000000000"));
+        QCOMPARE(payment_request::baseUnits("0.25"), QStringLiteral("250000000"));
+        QCOMPARE(payment_request::baseUnits("0.000000001"), QStringLiteral("1"));
+        QCOMPARE(payment_request::baseUnits("12.5"), QStringLiteral("12500000000"));
     }
 
     // The amount and the label are optional; an app's request names the app, not a link.

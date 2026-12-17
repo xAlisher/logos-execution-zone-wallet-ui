@@ -210,7 +210,8 @@ QString LezIntents::presentPayment(const QString& request) {
     return QString();
 }
 
-void LezIntents::preparePayment(const QString& request) {
+void LezIntents::preparePayment(const QString& request, const QString& from) {
+    Q_UNUSED(from);
     if (request.isEmpty() || m_payment.value(QStringLiteral("id")).toString() != request
         || m_payment.value(QStringLiteral("state")).toString() != QStringLiteral("shown"))
         return;

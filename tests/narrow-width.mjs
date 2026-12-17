@@ -90,6 +90,9 @@ async function setDialogsUp(app) {
     receiveDepositDialog.requesterName = "blockchain_ui"
     paymentRequestDialog.request = { id: "narrow", state: "shown", replaced: true, fromLink: true, kind: "public",
         to: "CZ8YUVdk7znjrUmnb5n7kgySk9yRAsQDYmyCxzfSky9t", amount: "123456789.123456789", label: "${"W".repeat(64)}" }
+    // Its widest Pays from: a long name, the widest address, and not enough to pay.
+    paymentRequestDialog.funds = { request: "narrow", state: "short", accountId: "${WIDE_ACCOUNT}",
+        name: "${"W".repeat(32)}", balance: "123456789123456789123" }
     return true })()`);
 }
 
