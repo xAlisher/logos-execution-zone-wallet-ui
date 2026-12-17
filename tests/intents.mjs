@@ -765,9 +765,9 @@ test("intents: Request payment makes a link only to an account that can be paid,
     if ((await linkWays(app)).error !== UNCHECKED) throw new Error("not answered");
   }, { timeout: 10000, interval: 250, description: "the fields' answer" });
 
-  // Never admitted (the chain's answer, set here: this test network has no sequencer): no link,
-  // and one way on, to the person's private account, keeping what is filled in.
-  await wallet(app, `paymentLinkDialog.wrong = "unadmitted"`);
+  // Never admitted (the backend's answer, set here: this test network has no sequencer to give
+  // it): no link, and one way on, to the person's private account, keeping what is filled in.
+  await wallet(app, `(paymentLinkDialog.wrong = "unadmitted", paymentLinkDialog.privateAccountId = "${priv}", true)`);
   w = await linkWays(app);
   expectEqual(w.error, UNADMITTED, "the never-admitted line");
   expectEqual(w.usePrivate, "Use private account", "the way on");

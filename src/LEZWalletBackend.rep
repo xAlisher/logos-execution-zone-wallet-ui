@@ -183,9 +183,12 @@ class LEZWalletBackend
     SLOT(QString preparePaymentRequest(QString request))
     // A link asking to be paid into this wallet's account `accountIdHex` (a public account's id, or
     // a private account's receiving keys, as `to`), with `amount` (display units, "." decimal),
-    // `label` and `prefer` ("public", "private"), "" for none of each. JSON {link, wrong}: the
-    // basecamp:// link, or "" and `wrong` naming what the request side would refuse ("to",
-    // "amount", "label", "prefer").
+    // `label` and `prefer` ("public", "private"), "" for none of each. JSON {link, wrong, instead?}:
+    // the basecamp:// link, or "" and `wrong` naming why not: what the request side would refuse
+    // ("to", "amount", "label", "prefer"), or, for a public account, "unadmitted" (the sequencer
+    // answers but doesn't return it: lez_core 0.8.1 can't make a first public transfer to it) or
+    // "unchecked" (no answer to tell). With "unadmitted", `instead` {accountId, name}: the
+    // person's first private account, when there is one.
     SLOT(QString paymentLink(QString accountIdHex, QString amount, QString label, QString prefer))
     // The person dismissed it (the dialog, or the notice on Send), or sent it: gone (answered
     // cancelled if it was still waiting).

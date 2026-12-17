@@ -2,6 +2,7 @@
 #define LEZ_WALLET_BACKEND_H
 
 #include <QHash>
+#include <QSet>
 #include <QJsonObject>
 #include <QObject>
 #include <QTimer>
@@ -171,6 +172,8 @@ private:
     // Each public account's key commitment, as read for the view: an ask from a click doesn't
     // wait on lez_core, which a proof can keep busy for minutes. An account's key never changes.
     QHash<QString, QString> m_commitments;
+    // Public accounts the sequencer has returned: the chain admitted them (paymentLink).
+    QSet<QString> m_admitted;
 };
 
 #endif // LEZ_WALLET_BACKEND_H

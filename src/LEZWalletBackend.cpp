@@ -1187,19 +1187,40 @@ QString LEZWalletBackend::preparePaymentRequest(QString request)
 QString LEZWalletBackend::paymentLink(QString accountIdHex, QString amount, QString label, QString prefer)
 {
     QString to;
+    bool isPublic = false;
     for (int i = 0; i < m_accountModel->count() && to.isEmpty(); ++i) {
         const QModelIndex idx = m_accountModel->index(i, 0);
         if (m_accountModel->data(idx, LEZWalletAccountModel::AccountIdRole).toString() != accountIdHex)
             continue;
-        to = m_accountModel->data(idx, LEZWalletAccountModel::IsPublicRole).toBool()
-                 ? payment_request::accountBase58(accountIdHex)
-                 : m_accountModel->data(idx, LEZWalletAccountModel::KeysJsonRole).toString();
+        isPublic = m_accountModel->data(idx, LEZWalletAccountModel::IsPublicRole).toBool();
+        to = isPublic ? payment_request::accountBase58(accountIdHex)
+                      : m_accountModel->data(idx, LEZWalletAccountModel::KeysJsonRole).toString();
     }
     QString wrong = to.isEmpty() ? QStringLiteral("to") : QString();
-    const QString link = wrong.isEmpty() ? payment_request::encodeLink(to, amount, label, prefer, &wrong) : QString();
-    return QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("link"), link},
-                                                       {QStringLiteral("wrong"), wrong}})
-                                 .toJson(QJsonDocument::Compact));
+    QString link = wrong.isEmpty() ? payment_request::encodeLink(to, amount, label, prefer, &wrong) : QString();
+    // lez_core can't make a first public transfer to an account the chain hasn't admitted
+    // (LEZ #1197), so a public account gets a link only once the sequencer returns it. Admitted
+    // stays admitted; anything else is asked again on the next call.
+    if (!link.isEmpty() && isPublic && !m_admitted.contains(accountIdHex)) {
+        const qint64 before = m_logos->lez_core.get_current_block_height();
+        const QString account = m_logos->lez_core.get_account_public(accountIdHex);
+        const qint64 after = m_logos->lez_core.get_current_block_height();
+        const QString admitted = payment_request::admission(account, before, after);
+        if (admitted == QLatin1String("yes")) m_admitted.insert(accountIdHex);
+        wrong = payment_request::linkRefusal(true, admitted);
+        if (!wrong.isEmpty()) link.clear();
+    }
+    QJsonObject answer{{QStringLiteral("link"), link}, {QStringLiteral("wrong"), wrong}};
+    // Never admitted: the person's private account (the first) to request to instead.
+    for (int i = 0; wrong == QLatin1String("unadmitted") && i < m_accountModel->count(); ++i) {
+        const QModelIndex idx = m_accountModel->index(i, 0);
+        if (m_accountModel->data(idx, LEZWalletAccountModel::IsPublicRole).toBool()) continue;
+        answer.insert(QStringLiteral("instead"),
+                      QJsonObject{{QStringLiteral("accountId"), m_accountModel->data(idx, LEZWalletAccountModel::AccountIdRole).toString()},
+                                  {QStringLiteral("name"), m_accountModel->data(idx, LEZWalletAccountModel::NameRole).toString()}});
+        break;
+    }
+    return QString::fromUtf8(QJsonDocument(answer).toJson(QJsonDocument::Compact));
 }
 
 void LEZWalletBackend::updatePaymentFunds()

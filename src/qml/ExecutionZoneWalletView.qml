@@ -586,6 +586,8 @@ Rectangle {
         onRequestChanged: sync()
 
         function refusal(req) {
+            if (req.reason === "lez_code")
+                return qsTr("This wallet can't pay this kind of address yet. Update the LEZ App.")
             const what = req.reason === "to" ? qsTr("the recipient isn't a LEZ account this app can pay.")
                        : req.reason === "amount" ? qsTr("the amount isn't a valid %1 amount.").arg(Units.SYMBOL)
                        : req.reason === "label" ? qsTr("its note has characters this app doesn't show.")
@@ -707,18 +709,24 @@ Rectangle {
         onLinkWanted: (amount, label, prefer) => {
             if (!root.backend) return
             const ticket = ++asked
+            paymentLinkDialog.checking = true
             logos.watch(root.backend.paymentLink(paymentLinkDialog.accountId, amount, label, prefer),
                 function (raw) {
                     if (ticket !== asked) return
                     let r = {}
                     try { r = JSON.parse(raw) } catch (e) {}
+                    paymentLinkDialog.checking = false
                     paymentLinkDialog.link = r.link || ""
-                    paymentLinkDialog.wrong = r.link ? "" : (r.wrong || "to")
+                    paymentLinkDialog.wrong = r.link ? "" : (r.wrong || "unchecked")
+                    const instead = r.instead || {}
+                    paymentLinkDialog.privateAccountId = instead.accountId || ""
+                    paymentLinkDialog.privateAccountName = instead.name || ""
                 },
                 function (err) {
                     if (ticket !== asked) return
+                    paymentLinkDialog.checking = false
                     paymentLinkDialog.link = ""
-                    paymentLinkDialog.wrong = "to"
+                    paymentLinkDialog.wrong = "unchecked"
                     console.warn("paymentLink failed:", err)
                 })
         }

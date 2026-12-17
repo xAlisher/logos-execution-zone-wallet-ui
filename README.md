@@ -136,7 +136,9 @@ request. It is reachable from links (`"web": true`):
     basecamp://intent/lez.transfers.request?p=<base64url of {"to": ..., "amount": ..., "label": ...}>
 
 - `to` (string, required): a public account id in Base58 (what Receive shows), or a
-  private recipient's keys JSON as *Copy keys* gives it;
+  private recipient's keys JSON as *Copy keys* gives it. Reserved: a LEZ Code (`tlez1…` /
+  `lez1…`, Bech32m), once lez_core can pay an initial-key recipient; until then it is refused
+  with "This wallet can't pay this kind of address yet. Update the LEZ App.";
 - `amount` (string, optional): in TestToken, a decimal with `.` and at most 9 decimals;
 - `label` (string, optional): a short note, shown as the requester's words, never as an
   identity;
@@ -148,7 +150,11 @@ request. It is reachable from links (`"web": true`):
 **Request payment**, on an account's page, makes such a link for that account (public: its
 id; private: its receiving keys), with an optional amount, note and preferred type, in a
 read-only field with a copy button and, when it fits, a QR code. The backend builds it and
-checks it with the same decoding, so the link reads back the same on the request side.
+checks it with the same decoding, so the link reads back the same on the request side. A
+public account gets a link only once the chain has admitted it (the sequencer returns it):
+lez_core 0.8.1 can't make a first public transfer to one it hasn't. Never admitted, the dialog
+says so and offers **Use private account**; unknown (no answer), it makes no link and offers
+**Check again**.
 
 The backend decodes it exactly (`src/payment_request.cpp`): Base58 of exactly 32 bytes
 written canonically, or keys of exactly 32 + 1184 bytes in hex; an amount over zero that

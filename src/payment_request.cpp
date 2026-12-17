@@ -137,6 +137,14 @@ bool goodLabel(const QString& label) {
     return true;
 }
 
+// A LEZ Code: Bech32m, "lez1" on mainnet, "tlez1" on testnet (LEZ #1197, draft #1208), all lower or
+// all upper case. Base58 has no lowercase L, so a lowercase one never reads as an account id; an
+// upper case one is only asked about once it didn't read as one.
+bool looksLikeLezCode(const QString& text) {
+    const QString lower = text.toLower();
+    return lower.startsWith(QLatin1String("lez1")) || lower.startsWith(QLatin1String("tlez1"));
+}
+
 }  // namespace
 
 QString publicAccountHex(const QString& text) {
@@ -167,7 +175,7 @@ QString decode(const QString& paramsJson, Request* out) {
         r.toHex = publicAccountHex(toText);
         if (!r.toHex.isEmpty()) r.to = toText;
     }
-    if (r.to.isEmpty()) return QStringLiteral("to");
+    if (r.to.isEmpty()) return looksLikeLezCode(toText) ? QStringLiteral("lez_code") : QStringLiteral("to");
 
     if (p.contains(QStringLiteral("amount"))) {
         const QJsonValue amount = p.value(QStringLiteral("amount"));
@@ -309,12 +317,18 @@ Funds fundsFor(const QString& amount, const QVector<Payer>& publicAccounts, cons
     return f;
 }
 
-QString admission(const QString&, qint64, qint64) {
-    return {};  // not implemented yet
+QString admission(const QString& accountJson, qint64 heightBefore, qint64 heightAfter) {
+    const QString json = accountJson.trimmed();
+    if (json.isEmpty())
+        return heightBefore > 0 && heightAfter > 0 ? QStringLiteral("no") : QStringLiteral("unknown");
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8(), &err);
+    return err.error == QJsonParseError::NoError && doc.isObject() ? QStringLiteral("yes") : QStringLiteral("unknown");
 }
 
-QString linkRefusal(bool, const QString&) {
-    return {};  // not implemented yet
+QString linkRefusal(bool isPublic, const QString& admission) {
+    if (!isPublic || admission == QLatin1String("yes")) return {};
+    return admission == QLatin1String("no") ? QStringLiteral("unadmitted") : QStringLiteral("unchecked");
 }
 
 }  // namespace payment_request
