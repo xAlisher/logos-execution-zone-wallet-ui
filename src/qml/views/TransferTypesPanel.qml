@@ -40,8 +40,9 @@ Item {
     // Which form is open, so a result shows only under the transfer type that sent it.
     readonly property string formKey: "send:" + transferTypeBar.currentIndex
     // A payment request to fill in (the backend's paymentRequest once the person pressed Prepare
-    // payment), {} for none: {id, kind, to, amount}. It only suggests: the recipient and the
-    // amount are filled in, the person picks From and presses Send.
+    // payment), {} for none: {id, kind, to, amount, from}. It only suggests: the recipient and
+    // the amount are filled in, From starts on the account the dialog named, and the person can
+    // change any of them and presses Send.
     property var paymentRequest: ({})
 
     // --- Public API: signals out (match backend: transfer_public, transfer_private, transfer_private_owned, transfer_shielded, transfer_shielded_owned, transfer_deshielded) ---
@@ -115,6 +116,14 @@ Item {
             toField.text = d.requestTo
             amountField.text = d.requestAmount
             d.applying = false
+            // From: the account the dialog named as paying it; the person can still change it.
+            // Picked once the From list holds the type's accounts.
+            const from = req.from || ""
+            if (from.length > 0)
+                Qt.callLater(function () {
+                    const i = fromCombo.indexOfValue(from)
+                    if (i >= 0) { fromCombo.currentIndex = i; fromCombo.userPicked = true }
+                })
         }
         // Back after the type changed: the recipient again, when the new type pays its kind.
         function refillRequest() {

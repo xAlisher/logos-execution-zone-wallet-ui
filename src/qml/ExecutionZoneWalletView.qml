@@ -554,13 +554,16 @@ Rectangle {
     }
 
     // A link, or another app, asks the person to pay (lez.transfers.request). The backend decodes
-    // and holds it (paymentRequest: one at a time, a newer one replaces it). A request that
-    // decodes shows in the Payment request dialog at once, wallet open or not (its details need
-    // none), unless a send is running: then it waits for the send to end, so the dialog never
-    // covers a send or its result. The backend answers that it was shown. Prepare payment there
-    // fills Send in, once the wallet is open (through the unlock or the setup); Dismiss fills in
-    // nothing. One that didn't decode shows no dialog: a notice says which part was wrong, in our
-    // words. Nothing here sends.
+    // and holds it (paymentRequest: one at a time, a newer one replaces it). A request that decodes
+    // is put on screen at once and answered shown then, which frees Basecamp for the next link:
+    // - wallet not open (locked, not made yet): no dialog. The wallet screen's line says a request
+    //   waits, with its amount, and how to review it; its close dismisses the request. A newer
+    //   request replaces it and the line follows.
+    // - wallet open: the Payment request dialog, with the account it would be paid from
+    //   (paymentFunds), unless a send is running: then it waits for the send to end, so the dialog
+    //   never covers a send or its result. Prepare payment fills Send in; Dismiss fills in nothing.
+    // One that didn't decode shows neither: a notice says which part was wrong, in our words.
+    // Nothing here sends.
     QtObject {
         id: paymentPrompt
 
@@ -572,11 +575,13 @@ Rectangle {
         // The request the backend is asked to answer as shown; requests already acted on.
         property string presenting: ""
         property string toldRefused: ""
-        property string toldWaiting: ""
         property string filled: ""
-        // The request the person answered in the dialog (Prepare payment or Dismiss): its dialog
-        // closed, and isn't opened again while the backend's state catches up with the answer.
+        // The request the person dismissed in the dialog: it closed, and isn't opened again while
+        // the backend's state catches up.
         property string settled: ""
+        // The waiting line as last shown, "" when none: shown once per wording, and its close is
+        // a dismiss only while it is the notice up.
+        property string line: ""
 
         onRequestChanged: sync()
 
@@ -589,19 +594,48 @@ Rectangle {
                                 : qsTr("%1's payment request couldn't be opened: %2").arg(req.requester || qsTr("An app")).arg(what)
         }
 
-        readonly property string waitingText: qsTr("The payment request fills in Send once your wallet is open.")
+        // The wallet screen's line for `req`: its amount, and the way in the screen offers.
+        function waitingLine(req) {
+            const amount = (req.amount || "").replace(".", Qt.locale().decimalPoint)
+            const waits = amount.length > 0 ? qsTr("A payment request is waiting: %1 %2.").arg(amount).arg(Units.SYMBOL)
+                                            : qsTr("A payment request is waiting.")
+            return waits + " " + (d.needsPassword ? qsTr("Unlock to review it.") : qsTr("Set up your wallet to review it."))
+        }
+
+        // The line's close: the request goes, wallet still closed.
+        function lineClosed() {
+            const id = request.id || ""
+            line = ""
+            if (id.length > 0 && root.backend) root.backend.dismissPaymentRequest(id)
+        }
+
+        function present(id) {
+            if (request.state !== "waiting" || presenting === id)
+                return
+            presenting = id
+            logos.watch(root.backend.presentPaymentRequest(id),
+                function (why) { if (presenting === id) presenting = "" },
+                function (err) {
+                    if (presenting === id) presenting = ""
+                    console.warn("presentPaymentRequest failed:", err)
+                })
+        }
 
         function sync() {
             const req = request
             const id = req.id || ""
             const onScreen = req.state === "waiting" || req.state === "shown"
-            // The wallet notice stays up only while a prepared request waits for the wallet.
-            if ((req.state !== "prepared" || d.appShown) && d.noticeMessage === waitingText)
-                d.showNotice(LogosNotice.Info, "")
-            // A request that went (prepared, dismissed, refused, replaced by a refused one) takes
-            // the dialog with it. Its dismiss names a request the backend no longer holds: ignored.
-            if (!onScreen && paymentRequestDialog.visible)
-                paymentRequestDialog.close()
+            const waitsForWallet = onScreen && root.ready && d.isStartupResolved && !d.appShown
+            // The line stays up only while a request waits for the wallet.
+            if (line.length > 0 && (!waitsForWallet || line !== waitingLine(req))) {
+                if (d.noticeMessage === line)
+                    d.showNotice(LogosNotice.Info, "")
+                line = ""
+            }
+            // A request that went (prepared, dismissed, refused, replaced by a refused one), or a
+            // wallet that closed under it, takes the dialog away without answering anything.
+            if ((!onScreen || !d.appShown) && paymentRequestDialog.visible)
+                paymentRequestDialog.withdraw()
             if (id.length === 0 || !root.ready)
                 return
             if (req.state === "refused") {
@@ -611,53 +645,55 @@ Rectangle {
                 root.backend.dismissPaymentRequest(id)
                 return
             }
-            if (onScreen) {
+            if (waitsForWallet) {
+                if (line.length === 0) {
+                    line = waitingLine(req)
+                    d.showNotice(LogosNotice.Info, line, true)
+                }
+                present(id)
+                return
+            }
+            if (onScreen && d.appShown) {
                 if (settled === id || (sendFlow.busy && !paymentRequestDialog.visible))
                     return
                 // A newer request takes the place of the one in the dialog, which stays open.
                 paymentRequestDialog.request = req
                 if (!paymentRequestDialog.visible)
                     paymentRequestDialog.open()
-                if (req.state !== "waiting" || presenting === id)
-                    return
-                presenting = id
-                logos.watch(root.backend.presentPaymentRequest(id),
-                    function (why) { if (presenting === id) presenting = "" },
-                    function (err) {
-                        if (presenting === id) presenting = ""
-                        console.warn("presentPaymentRequest failed:", err)
-                    })
+                present(id)
                 return
             }
-            if (req.state !== "prepared")
-                return
-            if (!d.appShown) {
-                if (toldWaiting === id) return
-                toldWaiting = id
-                d.showNotice(LogosNotice.Info, waitingText, true)
-                return
-            }
-            if (filled === id)
+            if (req.state !== "prepared" || !d.appShown || filled === id)
                 return
             filled = id
             root.currentTab = "send"
         }
     }
 
+    // The line's wording follows the way in the wallet screen offers.
+    Connections {
+        target: d
+        function onNeedsPasswordChanged() { paymentPrompt.sync() }
+        function onIsStartupResolvedChanged() { paymentPrompt.sync() }
+    }
+
     PaymentRequestDialog {
         id: paymentRequestDialog
-        walletOpen: d.appShown
-        walletLocked: d.needsPassword
+        funds: root.backend && root.backend.paymentFunds ? root.backend.paymentFunds : ({})
+        // Prepared or refused by the backend, as its own funds say: prepared, the request goes
+        // from the screen and sync() withdraws the dialog; refused, it stays.
         onPrepareRequested: (id) => {
-            paymentPrompt.settled = id
-            if (root.backend) root.backend.preparePaymentRequest(id)
+            if (!root.backend) return
+            logos.watch(root.backend.preparePaymentRequest(id),
+                function (why) { if (why !== "") console.info("Prepare payment refused:", why) },
+                function (err) { console.warn("preparePaymentRequest failed:", err) })
         }
         onDismissed: (id) => {
             if (id.length === 0) return
             paymentPrompt.settled = id
             if (root.backend) root.backend.dismissPaymentRequest(id)
         }
-        // A request that came while it closed.
+        // A request that came while it closed, or the line once the wallet closed under it.
         onClosed: paymentPrompt.sync()
     }
 
@@ -731,7 +767,12 @@ Rectangle {
         severity: d.noticeSeverity
         message: d.noticeMessage
         duration: d.noticeDuration
-        onDismissed: d.noticeMessage = ""
+        // Closed by the person: the payment request's waiting line takes its request with it.
+        onDismissed: {
+            const wasLine = paymentPrompt.line.length > 0 && d.noticeMessage === paymentPrompt.line
+            d.noticeMessage = ""
+            if (wasLine) paymentPrompt.lineClosed()
+        }
     }
 
     // ---- The LEZ app's frame: title, network chip, Wallet / Explorer -------

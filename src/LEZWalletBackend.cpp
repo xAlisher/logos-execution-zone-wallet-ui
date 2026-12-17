@@ -24,6 +24,7 @@
 #include "logos_sdk.h"
 
 #include "deposit_target.h"
+#include "payment_request.h"
 
 namespace {
 constexpr int POLL_INTERVAL_MS = 15000;
@@ -195,6 +196,7 @@ LEZWalletBackend::LEZWalletBackend(QObject* parent)
     setDepositRequest(QString());
     setDepositRequester(QString());
     setPaymentRequest(QVariantMap());
+    setPaymentFunds(QVariantMap());
 
     // Load persisted config/storage paths.
     QSettings s(SETTINGS_ORG, SETTINGS_APP);
@@ -225,8 +227,16 @@ LEZWalletBackend::LEZWalletBackend(QObject* parent)
                 setDepositRequester(requester);
                 setDepositRequest(request);
             });
-    connect(m_intents, &LezIntents::paymentRequestChanged, this,
-            [this](const QVariantMap& request) { setPaymentRequest(request); });
+    connect(m_intents, &LezIntents::paymentRequestChanged, this, [this](const QVariantMap& request) {
+        setPaymentRequest(request);
+        updatePaymentFunds();
+    });
+    // What pays it follows the accounts, their balances and the wallet opening or closing.
+    connect(m_accountModel, &QAbstractItemModel::dataChanged, this, [this] { updatePaymentFunds(); });
+    connect(m_accountModel, &QAbstractItemModel::modelReset, this, [this] { updatePaymentFunds(); });
+    connect(m_accountModel, &QAbstractItemModel::rowsInserted, this, [this] { updatePaymentFunds(); });
+    connect(m_accountModel, &QAbstractItemModel::rowsRemoved, this, [this] { updatePaymentFunds(); });
+    connect(this, &LEZWalletBackend::isWalletOpenChanged, this, [this] { updatePaymentFunds(); });
     setAskOutcomes(m_intents->outcomes());
     connect(m_intents, &LezIntents::asked, this, [this] { setAskOutcomes(m_intents->outcomes()); });
     connect(m_intents, &LezIntents::closed, this, [this] { unloadFinished(); });
@@ -1154,9 +1164,48 @@ QString LEZWalletBackend::presentPaymentRequest(QString request)
     return m_intents->presentPayment(request);
 }
 
-void LEZWalletBackend::preparePaymentRequest(QString request)
+// Prepared only as the funds read here allow, whatever the view showed (G2): the balance read
+// covers the amount, or no amount was asked.
+QString LEZWalletBackend::preparePaymentRequest(QString request)
 {
-    m_intents->preparePayment(request, QString());
+    const QVariantMap funds = paymentFunds();
+    if (request.isEmpty() || funds.value(QStringLiteral("request")).toString() != request)
+        return QStringLiteral("replaced");
+    const QString state = funds.value(QStringLiteral("state")).toString();
+    if (state != QStringLiteral("enough") && state != QStringLiteral("any")) {
+        qInfo().noquote() << "lez_wallet_ui: lez.transfers.request not prepared:" << state;
+        return state;
+    }
+    m_intents->preparePayment(request, funds.value(QStringLiteral("accountId")).toString());
+    return QString();
+}
+
+void LEZWalletBackend::updatePaymentFunds()
+{
+    const QVariantMap request = paymentRequest();
+    const QString state = request.value(QStringLiteral("state")).toString();
+    QVariantMap funds;
+    if (isWalletOpen() && !m_unloading
+        && (state == QStringLiteral("waiting") || state == QStringLiteral("shown") || state == QStringLiteral("prepared"))) {
+        QVector<payment_request::Payer> payers;
+        for (int i = 0; i < m_accountModel->count(); ++i) {
+            const QModelIndex idx = m_accountModel->index(i, 0);
+            if (!m_accountModel->data(idx, LEZWalletAccountModel::IsPublicRole).toBool())
+                continue;
+            payers.append({m_accountModel->data(idx, LEZWalletAccountModel::AccountIdRole).toString(),
+                           m_accountModel->data(idx, LEZWalletAccountModel::NameRole).toString(),
+                           m_accountModel->data(idx, LEZWalletAccountModel::BalanceRole).toString()});
+        }
+        const payment_request::Funds f =
+            payment_request::fundsFor(request.value(QStringLiteral("amount")).toString(), payers);
+        funds = {{QStringLiteral("request"), request.value(QStringLiteral("id"))},
+                 {QStringLiteral("state"), f.state},
+                 {QStringLiteral("accountId"), f.accountId},
+                 {QStringLiteral("name"), f.name},
+                 {QStringLiteral("balance"), f.balance}};
+    }
+    if (funds != paymentFunds())
+        setPaymentFunds(funds);
 }
 
 void LEZWalletBackend::dismissPaymentRequest(QString request)

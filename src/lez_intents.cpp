@@ -202,7 +202,7 @@ QString LezIntents::presentPayment(const QString& request) {
     if (m_unloading || request.isEmpty() || request.toStdString() != m_payments.shown())
         return QStringLiteral("replaced");
     m_payments.answer(request.toStdString());
-    qInfo().noquote() << "lez_wallet_ui:" << kPaymentIntent << "shown in the Payment request dialog";
+    qInfo().noquote() << "lez_wallet_ui:" << kPaymentIntent << "shown: answered ok";
     respond(request, true, QJsonObject{{QStringLiteral("status"), QStringLiteral("shown")}}, {});
     QVariantMap shown = m_payment;
     shown.insert(QStringLiteral("state"), QStringLiteral("shown"));
@@ -211,13 +211,13 @@ QString LezIntents::presentPayment(const QString& request) {
 }
 
 void LezIntents::preparePayment(const QString& request, const QString& from) {
-    Q_UNUSED(from);
-    if (request.isEmpty() || m_payment.value(QStringLiteral("id")).toString() != request
+    if (request.isEmpty() || from.isEmpty() || m_payment.value(QStringLiteral("id")).toString() != request
         || m_payment.value(QStringLiteral("state")).toString() != QStringLiteral("shown"))
         return;
     qInfo().noquote() << "lez_wallet_ui:" << kPaymentIntent << "prepared: Send is filled in";
     QVariantMap prepared = m_payment;
     prepared.insert(QStringLiteral("state"), QStringLiteral("prepared"));
+    prepared.insert(QStringLiteral("from"), from);
     setPayment(prepared);
 }
 

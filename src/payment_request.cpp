@@ -182,15 +182,60 @@ QString decode(const QString& paramsJson, Request* out) {
     return {};
 }
 
-Funds fundsFor(const QString& amount, const QVector<Payer>& publicAccounts) {
-    Q_UNUSED(amount);
-    Q_UNUSED(publicAccounts);
-    return {};
+namespace {
+
+// A whole number in decimal, without leading zeros ("0" for zero).
+QString trimZeros(const QString& digits) {
+    int i = 0;
+    while (i < digits.size() - 1 && digits.at(i) == QLatin1Char('0')) ++i;
+    return digits.isEmpty() ? QStringLiteral("0") : digits.mid(i);
 }
 
+// Two whole numbers in decimal, of any size: <0, 0 or >0.
+int compareUnits(const QString& a, const QString& b) {
+    const QString x = trimZeros(a), y = trimZeros(b);
+    if (x.size() != y.size()) return x.size() < y.size() ? -1 : 1;
+    return x.compare(y);
+}
+
+}  // namespace
+
 QString baseUnits(const QString& amount) {
-    Q_UNUSED(amount);
-    return {};
+    const int dot = amount.indexOf(QLatin1Char('.'));
+    const QString whole = dot < 0 ? amount : amount.left(dot);
+    const QString fraction = dot < 0 ? QString() : amount.mid(dot + 1);
+    return trimZeros(whole + fraction.leftJustified(kTokenDecimals, QLatin1Char('0'), true));
+}
+
+Funds fundsFor(const QString& amount, const QVector<Payer>& publicAccounts) {
+    Funds f;
+    if (publicAccounts.isEmpty()) {
+        f.state = QStringLiteral("none");
+        return f;
+    }
+    // Send's From list shows the first account until every balance is read, then the one holding
+    // the most (AccountComboBox's preferFunded).
+    int pick = 0;
+    bool allRead = true;
+    for (int i = 0; i < publicAccounts.size(); ++i) {
+        const QString& b = publicAccounts.at(i).balance;
+        if (b.isEmpty())
+            allRead = false;
+        else if (allRead && compareUnits(b, publicAccounts.at(pick).balance) > 0)
+            pick = i;
+    }
+    if (!allRead) pick = 0;
+    const Payer& p = publicAccounts.at(pick);
+    f.accountId = p.accountId;
+    f.name = p.name;
+    f.balance = allRead ? p.balance : QString();
+    if (amount.isEmpty())
+        f.state = QStringLiteral("any");
+    else if (!allRead)
+        f.state = QStringLiteral("checking");
+    else
+        f.state = compareUnits(baseUnits(amount), p.balance) <= 0 ? QStringLiteral("enough") : QStringLiteral("short");
+    return f;
 }
 
 }  // namespace payment_request

@@ -49,8 +49,9 @@ public:
 
     // lez.transfers.request: a link or an app asks the person to pay (src/payment_request.h
     // decodes it; one that doesn't decode is answered bad_request and shown as refused). It waits
-    // until the view's Payment request dialog shows it: presentPayment() answers it ok
-    // {status: shown} and returns "", or "replaced" when `request` isn't the one waiting.
+    // until the view puts it on screen (the waiting line, or the Payment request dialog):
+    // presentPayment() answers it ok {status: shown} and returns "", or "replaced" when `request`
+    // isn't the one waiting.
     // preparePayment() is the person's Prepare payment on the dialog: the request shown becomes
     // "prepared", for Send to be filled in, paying from `from` (the account the dialog named, hex);
     // without one nothing is prepared. dismissPayment() ends it: answered cancelled if it was

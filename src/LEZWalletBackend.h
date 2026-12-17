@@ -87,7 +87,7 @@ public slots:
     QString answerDepositRequest(QString request, QString accountIdHex) override;
     void declineDepositRequest(QString request) override;
     QString presentPaymentRequest(QString request) override;
-    void preparePaymentRequest(QString request) override;
+    QString preparePaymentRequest(QString request) override;
     void dismissPaymentRequest(QString request) override;
     void askBridge(QString accountIdHex, QString label) override;
     void askReceiveAddress() override;
@@ -123,6 +123,8 @@ private:
     QVariantList buildEnrichedAccountList();
 
     void updateBalances();
+    // paymentFunds, from the request on screen and the public accounts' balances.
+    void updatePaymentFunds();
     void refreshSequencerAddr();
     void loadNetworkPresets();
     // "testnet" or "devnet" when `bareAddr` is that preset's sequencer, else "".

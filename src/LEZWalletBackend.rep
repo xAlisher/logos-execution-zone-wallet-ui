@@ -145,11 +145,13 @@ class LEZWalletBackend
     // The person closed the dialog: answered cancelled.
     SLOT(void declineDepositRequest(QString request))
 
-    // A lez.transfers.request (a donation link, or an app asking the person to pay), {} when
-    // none: {id, state, replaced, fromLink, requester, kind, to, toHex, amount, label, reason}.
-    //   state: "waiting" (for the Payment request dialog, which shows it once no send is running,
-    //     wallet open or not), "shown" (in the dialog, answered ok), "prepared" (the person pressed
-    //     Prepare payment: Send is filled in once the wallet is open), "refused" (it didn't decode:
+    // A lez.transfers.request (a payment link, or an app asking the person to pay), {} when
+    //   none: {id, state, replaced, fromLink, requester, kind, to, toHex, amount, label, from,
+    //   reason}.
+    //   state: "waiting" (to be put on screen), "shown" (on screen, answered ok: the wallet
+    //     screen's waiting line while the wallet isn't open, the Payment request dialog once it is
+    //     and no send is running), "prepared" (the person pressed Prepare payment: Send is filled
+    //     in, paying from `from`, the account the dialog named), "refused" (it didn't decode:
     //     answered bad_request; reason names the field: "to", "amount", "label" or "params";
     //     nothing else is set).
     //   replaced: it took the place of a request still waiting, shown or prepared.
@@ -160,12 +162,20 @@ class LEZWalletBackend
     //     requester's own words, "" when none: untrusted, shown as theirs.
     // A newer request replaces it. Validated in src/payment_request.cpp; the contract is in README.
     PROP(QVariantMap paymentRequest READONLY)
-    // The Payment request dialog shows `request`: "" when it was waiting (it is answered ok
-    // {status: shown} now), "replaced" when it isn't the one waiting any more.
+    // What pays the request on screen, with the wallet open; {} otherwise:
+    //   {request, state, accountId, name, balance}. accountId (hex) and name: the public account
+    //   Send's From list starts on. balance: its balance in base units, "" until every public
+    //   balance is read. state: "checking" (a balance isn't read yet), "enough" or "short" for the
+    //   amount asked, "any" (no amount asked: nothing to check), "none" (no public account).
+    PROP(QVariantMap paymentFunds READONLY)
+    // The view puts `request` on screen (the waiting line, or the dialog): "" when it was waiting
+    // (it is answered ok {status: shown} now), "replaced" when it isn't the one waiting any more.
     SLOT(QString presentPaymentRequest(QString request))
-    // The person pressed Prepare payment on the dialog showing `request`: it is "prepared".
-    // Nothing is filled in without this.
-    SLOT(void preparePaymentRequest(QString request))
+    // The person pressed Prepare payment on the dialog showing `request`: it is "prepared", paying
+    // from the account paymentFunds names. "" when it is; else paymentFunds' state ("checking",
+    // "short", "none"), or "replaced" when `request` isn't the one paymentFunds is for. Nothing is
+    // filled in without this.
+    SLOT(QString preparePaymentRequest(QString request))
     // The person dismissed it (the dialog, or the notice on Send), or sent it: gone (answered
     // cancelled if it was still waiting).
     SLOT(void dismissPaymentRequest(QString request))

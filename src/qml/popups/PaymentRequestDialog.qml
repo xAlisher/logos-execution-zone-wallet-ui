@@ -5,24 +5,26 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 
+import "../Base58.js" as Base58
 import "../Format.js" as Format
 import "../Units.js" as Units
 
 // A payment request on screen (lez.transfers.request: a payment link, or another app asking the
-// person to pay): where it came from, every detail it asks, and the person's choice. It only
-// suggests: Prepare payment fills Send in, where the person picks the account to pay from and
-// presses Send; Dismiss fills in nothing. Untrusted: the note is the requester's words, shown as
-// plain text, never as who asked. Data in (`request`), signals out.
+// person to pay), with the wallet open: where it came from, every detail it asks, the account it
+// would be paid from, and the person's choice. It only suggests: Prepare payment fills Send in,
+// where the person can still change the account and presses Send; Dismiss fills in nothing.
+// Prepare payment waits until that account's balance is read and covers the amount (G2, G8).
+// Untrusted: the note is the requester's words, shown as plain text, never as who asked.
+// Data in (`request`, `funds`), signals out.
 LogosDialog {
     id: root
 
     // The request shown, as the backend's paymentRequest gives it: {id, replaced, fromLink,
     // requester, kind, to, amount, label}.
     property var request: ({})
-    // The wallet is open and the app shown. Else Prepare payment goes through the unlock (a saved
-    // wallet waits for its password: walletLocked) or the wallet's setup first.
-    property bool walletOpen: false
-    property bool walletLocked: false
+    // What pays it, as the backend's paymentFunds gives it: {request, state, accountId, name,
+    // balance}. Only read for the request shown.
+    property var funds: ({})
 
     // The person pressed Prepare payment for request `id`.
     signal prepareRequested(string id)
@@ -32,6 +34,17 @@ LogosDialog {
     // The primary button's words, in one place: still being chosen between "Prepare payment",
     // "Use these details", "Continue to Send" and "Fill in payment".
     readonly property string prepareText: qsTr("Prepare payment")
+
+    readonly property var payer: root.funds.request !== undefined && root.funds.request === root.request.id ? root.funds : ({})
+    // Prepare payment: once the balance covers the amount, or no amount is asked.
+    readonly property bool canPrepare: root.payer.state === "enough" || root.payer.state === "any"
+
+    // Closes it without answering anything: the request went (prepared, or no longer held), or the
+    // wallet closed under it (it shows again once the wallet is open).
+    function withdraw() {
+        d.answered = true;
+        root.close();
+    }
 
     readonly property bool isPrivate: root.request.kind === "private"
     readonly property var keys: {
@@ -46,8 +59,8 @@ LogosDialog {
 
     QtObject {
         id: d
-        // Set when Prepare payment closes it, so that close isn't also a dismiss.
-        property bool prepared: false
+        // Set when it closes for another reason than the person's (withdraw): no dismiss then.
+        property bool answered: false
         // The private recipient's keys, in full.
         property bool showKeys: false
         property string shownId: ""
@@ -68,13 +81,13 @@ LogosDialog {
     title: qsTr("Payment request")
 
     onAboutToShow: {
-        d.prepared = false;
+        d.answered = false;
         d.showKeys = false;
     }
     // Dismissed as the close starts, not once it has finished: a newer request that comes
     // meanwhile is not the one dismissed.
     onAboutToHide: {
-        if (!d.prepared)
+        if (!d.answered)
             root.dismissed(root.request.id || "");
     }
 
@@ -186,6 +199,49 @@ LogosDialog {
             }
         }
 
+        // The account Send starts on, and whether it can pay: the person can change it there.
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Theme.spacing.tiny
+
+            LogosText {
+                color: Theme.palette.textTertiary
+                font.pixelSize: Theme.typography.secondaryText
+                text: qsTr("Pays from")
+            }
+            LogosText {
+                objectName: "lezPayReqPayer"
+                Layout.fillWidth: true
+                wrapMode: Text.WrapAnywhere
+                textFormat: Text.PlainText
+                text: {
+                    if (root.payer.state === "none")
+                        return qsTr("No public account to pay from");
+                    if (!root.payer.accountId)
+                        return "";
+                    const address = Base58.encode(root.payer.accountId);
+                    const name = root.payer.name || qsTr("Account %1").arg(Format.shortenHead(address));
+                    return name + "  ·  " + Format.shortenMiddle(address);
+                }
+            }
+            LogosText {
+                objectName: "lezPayReqBalance"
+                Layout.fillWidth: true
+                visible: root.payer.state !== undefined && root.payer.state !== "none"
+                wrapMode: Text.Wrap
+                color: root.payer.state === "short" ? Theme.palette.error : Theme.palette.textSecondary
+                font.pixelSize: Theme.typography.secondaryText
+                text: {
+                    const balance = root.payer.balance || "";
+                    if (balance.length === 0)
+                        return qsTr("Checking balance…");
+                    if (root.payer.state === "short")
+                        return qsTr("Not enough %1 (you have %2)").arg(Units.SYMBOL).arg(Units.format(balance));
+                    return qsTr("%1 available").arg(Units.format(balance));
+                }
+            }
+        }
+
         // The requester's own words: plain text, so markup in it shows as written.
         ColumnLayout {
             Layout.fillWidth: true
@@ -214,16 +270,6 @@ LogosDialog {
             font.pixelSize: Theme.typography.secondaryText
             text: qsTr("Nothing is sent until you press Send on the next screen.")
         }
-
-        LogosText {
-            objectName: "lezPayReqWalletFirst"
-            Layout.fillWidth: true
-            visible: !root.walletOpen
-            wrapMode: Text.Wrap
-            color: Theme.palette.textSecondary
-            font.pixelSize: Theme.typography.secondaryText
-            text: root.walletLocked ? qsTr("Your wallet is locked: you'll unlock it first.") : qsTr("You'll set up your wallet first.")
-        }
     }
 
     rightActions: [
@@ -235,13 +281,13 @@ LogosDialog {
         LogosButton {
             objectName: "lezPayReqPrepare"
             variant: LogosButton.Variant.Primary
+            enabled: root.canPrepare
             text: root.prepareText
+            // The backend prepares it (or refuses, as its own funds say); the request then goes
+            // from the screen, and the view withdraws the dialog.
             onClicked: {
-                // Answered before the close: the close's own re-sync then knows it is settled.
-                const id = root.request.id || "";
-                d.prepared = true;
-                root.prepareRequested(id);
-                root.close();
+                if (root.canPrepare)
+                    root.prepareRequested(root.request.id || "");
             }
         }
     ]

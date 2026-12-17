@@ -4,7 +4,7 @@
 #include <QString>
 #include <QVector>
 
-// lez.transfers.request's params (a donation link, or another app asking the person to pay),
+// lez.transfers.request's params (a payment link, or another app asking the person to pay),
 // decoded to exactly what the Send form pays. Untrusted input: a link is written by anyone, so
 // nothing is filled in unless every field decodes. Qt Core only, so tests/backend checks it.
 namespace payment_request {
