@@ -74,6 +74,18 @@ QString accountBase58(const QString& accountIdHex);
 // (section 2 of the spec), from `to` (Base58 or keys JSON), `amount`, `label` and `prefer`
 // ("" for none of each). Checked by decode() itself, so it never makes a link the request side
 // would refuse: "" and `wrong` set to the part ("to", "amount", "label", "prefer") then.
+// Whether the chain has admitted a public account, from what lez_core answered:
+// `accountJson` is get_account_public's answer (JSON when the sequencer returns the account,
+// "" both when it doesn't have it and when it can't be reached), `heightBefore`/`heightAfter`
+// get_current_block_height's answers around it (0 when the sequencer can't be reached).
+// "yes", "no" (empty while the sequencer answered on both sides) or "unknown".
+QString admission(const QString& accountJson, qint64 heightBefore, qint64 heightAfter);
+
+// Why a link to this account can't be made yet: "" when it can (a private account, or a public
+// one the chain has admitted), "unadmitted" (never admitted: lez_core can't make a first
+// public transfer to it), "unchecked" (admission unknown).
+QString linkRefusal(bool isPublic, const QString& admission);
+
 QString encodeLink(const QString& to, const QString& amount, const QString& label, const QString& prefer,
                    QString* wrong);
 

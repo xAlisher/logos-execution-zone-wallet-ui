@@ -309,4 +309,12 @@ Funds fundsFor(const QString& amount, const QVector<Payer>& publicAccounts, cons
     return f;
 }
 
+QString admission(const QString&, qint64, qint64) {
+    return {};  // not implemented yet
+}
+
+QString linkRefusal(bool, const QString&) {
+    return {};  // not implemented yet
+}
+
 }  // namespace payment_request

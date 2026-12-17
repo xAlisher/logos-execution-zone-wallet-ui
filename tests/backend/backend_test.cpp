@@ -516,6 +516,61 @@ private slots:
         QCOMPARE(payment_request::accountBase58(QStringLiteral("abc")), QString());
     }
 
+    // A LEZ Code (Bech32m, "lez1" on mainnet, "tlez1" on testnet) is the address a never-funded
+    // public account will be paid at, once lez_core can pay an initial key. Until then it is
+    // refused with its own reason, not as a bad address. Base58 has no lowercase L, so a
+    // lowercase one never reads as an account id.
+    void aLezCodeIsRefusedWithItsOwnReason() {
+        refused("lc1", payParams({{"to", "tlez1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5z5tpwxqergd3c8g7rusqz8kfhm"}}), "lez_code");
+        refused("lc2", payParams({{"to", "lez1qypqxpq9qcrsszg2pvxq6rs0zqg3yyc5z5tpwxqergd3c8g7rusq"}, {"amount", "5"}}), "lez_code");
+        refused("lc3", payParams({{"to", "TLEZ1QYPQXPQ9QCRSSZG2PVXQ6RS0ZQG3YYC5Z5TPWXQERGD3C8G7RUSQZ8KFHM"}}), "lez_code");
+        refused("lc4", payParams({{"to", "xyz"}}), "to");
+        refused("lc5", payParams({{"to", "lez"}}), "to");
+        payment_request::Request r;
+        QCOMPARE(payment_request::decode(payParams({{"to", "tlez1abc"}}), &r), QStringLiteral("lez_code"));
+        QCOMPARE(payment_request::decode(payParams({{"to", kB58}}), &r), QString());
+    }
+
+    // Admitted: the sequencer returns the account (getAccount reads the same state entry the
+    // chain's admits() does). Never admitted: an empty answer while the sequencer answers on
+    // both sides of it. Anything else is unknown: lez_core gives "" for a network error too.
+    void anAdmittedAccountIsOneTheSequencerReturns() {
+        using payment_request::admission;
+        const QString account = QStringLiteral("{\"balance\":\"0\",\"nonce\":\"3\",\"program_owner\":\"00\",\"data\":\"\"}");
+        QCOMPARE(admission(account, 120, 121), QStringLiteral("yes"));
+        QCOMPARE(admission(account, 0, 0), QStringLiteral("yes"));
+        QCOMPARE(admission(QStringLiteral("  ") + account, 5, 5), QStringLiteral("yes"));
+    }
+    void aNeverAdmittedAccountIsAnEmptyAnswerWhileTheSequencerAnswers() {
+        QCOMPARE(payment_request::admission(QString(), 120, 120), QStringLiteral("no"));
+        QCOMPARE(payment_request::admission(QStringLiteral(" "), 1, 2), QStringLiteral("no"));
+    }
+    void anUnreachableSequencerLeavesAdmissionUnknown() {
+        using payment_request::admission;
+        QCOMPARE(admission(QString(), 0, 0), QStringLiteral("unknown"));
+        QCOMPARE(admission(QString(), 120, 0), QStringLiteral("unknown"));
+        QCOMPARE(admission(QString(), 0, 120), QStringLiteral("unknown"));
+        QCOMPARE(admission(QString(), -1, 120), QStringLiteral("unknown"));
+    }
+    void anErrorAnswerLeavesAdmissionUnknown() {
+        using payment_request::admission;
+        QCOMPARE(admission(QStringLiteral("Error: sequencer said no"), 120, 120), QStringLiteral("unknown"));
+        QCOMPARE(admission(QStringLiteral("{not json"), 120, 120), QStringLiteral("unknown"));
+        QCOMPARE(admission(QStringLiteral("[]"), 120, 120), QStringLiteral("unknown"));
+    }
+    // A public account gets a link only once admitted; a private one is paid at its keys and
+    // needs no admission.
+    void aLinkWaitsForAdmission() {
+        using payment_request::linkRefusal;
+        QCOMPARE(linkRefusal(true, QStringLiteral("yes")), QString());
+        QCOMPARE(linkRefusal(true, QStringLiteral("no")), QStringLiteral("unadmitted"));
+        QCOMPARE(linkRefusal(true, QStringLiteral("unknown")), QStringLiteral("unchecked"));
+        QCOMPARE(linkRefusal(true, QString()), QStringLiteral("unchecked"));
+        QCOMPARE(linkRefusal(true, QStringLiteral("maybe")), QStringLiteral("unchecked"));
+        QCOMPARE(linkRefusal(false, QString()), QString());
+        QCOMPARE(linkRefusal(false, QStringLiteral("no")), QString());
+    }
+
     // The amount and the label are optional; an app's request names the app, not a link.
     void aRecipientAloneFromAnAppIsTaken() {
         payWaiting("p1", {{"to", kB58Zero}}, "fundraiser_backend");
